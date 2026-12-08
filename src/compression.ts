@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
 import { promisify } from "node:util";
 import {
   access,
@@ -45,6 +46,7 @@ export type CompressionResult =
       format: ImageFormat;
       originalBytes: number;
       optimizedBytes: number;
+      originalBackupPath: string;
     }
   | {
       status: "unchanged";
@@ -62,6 +64,7 @@ export type ResizeResult =
       originalHeight: number;
       resizedWidth: number;
       resizedHeight: number;
+      originalBackupPath: string;
     }
   | {
       status: "unchanged";
@@ -70,7 +73,7 @@ export type ResizeResult =
       originalWidth: number;
       originalHeight: number;
       targetWidth: number;
-      reason: "at-or-below-target";
+      reason: "at-or-below-target" | "would-increase-size";
     };
 
 interface ImageSnapshot {
@@ -124,15 +127,18 @@ function avifBitdepth(metadata: Metadata): 8 | 10 | 12 {
     : 8;
 }
 
-function webpHasAnimationContainer(source: Buffer): boolean {
+function webpEncoding(
+  source: Buffer,
+): "animated" | "lossy" | "lossless" | "unknown" {
   if (
     source.length < 12 ||
     source.toString("ascii", 0, 4) !== "RIFF" ||
     source.toString("ascii", 8, 12) !== "WEBP"
   ) {
-    return false;
+    return "unknown";
   }
 
+  let encoding: "lossy" | "lossless" | "unknown" = "unknown";
   let offset = 12;
   while (offset + 8 <= source.length) {
     const type = source.toString("ascii", offset, offset + 4);
@@ -143,19 +149,21 @@ function webpHasAnimationContainer(source: Buffer): boolean {
       throw new UnsafeOptimizationError("Malformed WebP container");
     }
 
-    if (type === "ANIM" || type === "ANMF") return true;
+    if (type === "ANIM" || type === "ANMF") return "animated";
     if (
       type === "VP8X" &&
       size >= 1 &&
       (source.readUInt8(dataStart) & 0x02) !== 0
     ) {
-      return true;
+      return "animated";
     }
+    if (type === "VP8 ") encoding = "lossy";
+    if (type === "VP8L") encoding = "lossless";
 
     offset = dataEnd + (size % 2);
   }
 
-  return false;
+  return encoding;
 }
 
 function formatForExtension(extension: string): ImageFormat | undefined {
@@ -281,7 +289,7 @@ export async function snapshotImage(
 
   if (
     format === "webp" &&
-    webpHasAnimationContainer(await readFile(filePath))
+    webpEncoding(await readFile(filePath)) === "animated"
   ) {
     throw new UnsupportedImageError("Animated WebP is not supported yet");
   }
@@ -501,19 +509,6 @@ async function buildCandidates(
   }
 }
 
-function metadataHashFailuresForResize(
-  before: ImageSnapshot,
-  after: ImageSnapshot,
-): string[] {
-  const failures: string[] = [];
-  for (const key of ["icc", "xmp"] as const) {
-    if (before.metadataHashes[key] !== after.metadataHashes[key]) {
-      failures.push(`${key} metadata`);
-    }
-  }
-  return failures;
-}
-
 function resizeValidationFailures(
   before: ImageSnapshot,
   after: ImageSnapshot,
@@ -538,7 +533,6 @@ function resizeValidationFailures(
     failures.push("frame timing");
   }
   if (before.hasAlpha !== after.hasAlpha) failures.push("alpha");
-  failures.push(...metadataHashFailuresForResize(before, after));
   return failures;
 }
 
@@ -548,6 +542,8 @@ async function createResizedImage(
   format: ImageFormat,
   originalSnapshot: ImageSnapshot,
   targetWidth: number,
+  quality: number | null,
+  normalizeIcc = false,
 ): Promise<void> {
   const resizeOptions = {
     width: targetWidth,
@@ -569,7 +565,9 @@ async function createResizedImage(
   pipeline = pipeline.resize(resizeOptions);
 
   if (originalSnapshot.metadataHashes.icc !== null) {
-    pipeline = pipeline.keepIccProfile();
+    pipeline = normalizeIcc
+      ? pipeline.withIccProfile("srgb")
+      : pipeline.keepIccProfile();
   }
   if (originalSnapshot.metadataHashes.xmp !== null) {
     pipeline = pipeline.keepXmp();
@@ -581,7 +579,7 @@ async function createResizedImage(
       break;
     case "jpeg":
       pipeline = pipeline.jpeg({
-        quality: 95,
+        quality: quality ?? 95,
         chromaSubsampling: "4:4:4",
         progressive: false,
         optimiseCoding: false,
@@ -589,7 +587,9 @@ async function createResizedImage(
       break;
     case "webp":
       pipeline = pipeline.webp({
-        lossless: true,
+        lossless: quality === null,
+        ...(quality === null ? {} : { quality }),
+        alphaQuality: 100,
         effort: 6,
         exact: true,
       });
@@ -611,7 +611,8 @@ async function createResizedImage(
     case "avif":
       const metadata = await sharp(input).metadata();
       pipeline = pipeline.avif({
-        lossless: true,
+        lossless: quality === null,
+        ...(quality === null ? {} : { quality }),
         effort: 4,
         bitdepth: avifBitdepth(metadata),
       });
@@ -619,6 +620,44 @@ async function createResizedImage(
   }
 
   await pipeline.toFile(output);
+
+  // An encoder can drop an incompatible source profile, such as grayscale
+  // ICC when writing an RGB JPEG. Retry with a color-managed sRGB conversion
+  // from the original pixels instead of rejecting a valid resize.
+  if (
+    !normalizeIcc &&
+    originalSnapshot.metadataHashes.icc !== null &&
+    metadataBufferHash((await sharp(output).metadata()).icc) !==
+      originalSnapshot.metadataHashes.icc
+  ) {
+    await createResizedImage(
+      input,
+      output,
+      format,
+      originalSnapshot,
+      targetWidth,
+      quality,
+      true,
+    );
+  }
+}
+
+async function resizeQualities(
+  input: string,
+  format: ImageFormat,
+): Promise<readonly (number | null)[]> {
+  // Prefer the highest quality that fits the source file's byte budget.
+  // Always encode from the original, never from an earlier lossy attempt.
+  const fallback = [90, 85, 80];
+  if (format === "jpeg") return [95, ...fallback];
+  if (format === "webp") {
+    return webpEncoding(await readFile(input)) === "lossy"
+      ? fallback
+      : [null, ...fallback];
+  }
+  // Sharp does not expose AVIF lossless/lossy identity; prefer lossless first.
+  if (format === "avif") return [null, ...fallback];
+  return [null];
 }
 
 async function chooseSmallestValidCandidate(
@@ -644,14 +683,27 @@ async function chooseSmallestValidCandidate(
   return best;
 }
 
+async function saveOriginal(input: string): Promise<string> {
+  const { dir, name, ext } = path.parse(input);
+  for (let version = 1; ; version += 1) {
+    const suffix = version === 1 ? "-original" : `-original-${version}`;
+    const backup = path.join(dir, `${name}${suffix}${ext}`);
+    try {
+      await copyFile(input, backup, constants.COPYFILE_EXCL);
+      return backup;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
 async function replaceSafely(
   input: string,
   optimized: string,
   tempDir: string,
-): Promise<void> {
+): Promise<string> {
   const inputStat = await stat(input);
-  const backup = path.join(tempDir, `original-${randomUUID()}.bak`);
-  await copyFile(input, backup);
+  const backup = await saveOriginal(input);
 
   try {
     try {
@@ -675,64 +727,32 @@ async function replaceSafely(
     await copyFile(backup, input);
     throw error;
   }
+  return backup;
 }
 
-export async function compressImage(
+export function processImage(
   input: string,
   tools: ToolPaths,
-): Promise<CompressionResult> {
-  const format = getImageFormat(input);
-  if (!format) {
-    throw new UnsupportedImageError(
-      `Unsupported image format: ${path.extname(input) || "unknown"}`,
-    );
-  }
-
-  const originalStat = await stat(input);
-  if (!originalStat.isFile()) {
-    throw new UnsupportedImageError("Selected resource is not a file");
-  }
-
-  const originalSnapshot = await snapshotImage(input, format);
-  const tempDir = await mkdtemp(
-    path.join(path.dirname(input), ".compress-image-"),
-  );
-
-  try {
-    const candidates = await buildCandidates(input, format, tempDir, tools);
-    const best = await chooseSmallestValidCandidate(
-      candidates,
-      format,
-      originalSnapshot,
-      originalStat.size,
-    );
-
-    if (!best) {
-      return {
-        status: "unchanged",
-        format,
-        originalBytes: originalStat.size,
-      };
-    }
-
-    await replaceSafely(input, best.path, tempDir);
-    return {
-      status: "compressed",
-      format,
-      originalBytes: originalStat.size,
-      optimizedBytes: best.bytes,
-    };
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-}
-
-export async function resizeImage(
+): Promise<CompressionResult>;
+export function processImage(
   input: string,
+  tools: ToolPaths,
   targetWidth: number,
+): Promise<ResizeResult>;
+export function processImage(
+  input: string,
   tools: ToolPaths,
-): Promise<ResizeResult> {
-  if (!Number.isInteger(targetWidth) || targetWidth <= 0) {
+  targetWidth?: number,
+): Promise<CompressionResult | ResizeResult>;
+export async function processImage(
+  input: string,
+  tools: ToolPaths,
+  targetWidth?: number,
+): Promise<CompressionResult | ResizeResult> {
+  if (
+    targetWidth !== undefined &&
+    (!Number.isInteger(targetWidth) || targetWidth <= 0)
+  ) {
     throw new Error("Resize width must be a positive integer");
   }
 
@@ -750,20 +770,27 @@ export async function resizeImage(
 
   const originalSnapshot = await snapshotImage(input, format);
 
-  if (format === "png" && originalSnapshot.isApng) {
+  if (
+    targetWidth !== undefined &&
+    format === "png" &&
+    originalSnapshot.isApng
+  ) {
     throw new UnsupportedImageError(
       "APNG resize is not supported yet; Compress remains available",
     );
   }
 
   const originalDimensions = displayDimensions(originalSnapshot);
-  if (originalDimensions.width <= targetWidth) {
+  const original = { format, originalBytes: originalStat.size };
+  const dimensions = {
+    originalWidth: originalDimensions.width,
+    originalHeight: originalDimensions.height,
+  };
+  if (targetWidth !== undefined && originalDimensions.width <= targetWidth) {
     return {
       status: "unchanged",
-      format,
-      originalBytes: originalStat.size,
-      originalWidth: originalDimensions.width,
-      originalHeight: originalDimensions.height,
+      ...original,
+      ...dimensions,
       targetWidth,
       reason: "at-or-below-target",
     };
@@ -774,54 +801,116 @@ export async function resizeImage(
   );
 
   try {
-    const extension = path.extname(input).toLowerCase();
-    const resized = path.join(tempDir, `resized${extension}`);
-    await createResizedImage(
-      input,
-      resized,
-      format,
-      originalSnapshot,
-      targetWidth,
-    );
+    const qualities =
+      targetWidth === undefined ? [null] : await resizeQualities(input, format);
+    // Sharp's WebP, GIF and AVIF resize encoders already optimize their output.
+    // Only PNG/JPEG resize needs a separate native optimization pass.
+    const needsOptimizer =
+      targetWidth === undefined || format === "png" || format === "jpeg";
+    // Compress must save bytes; Resize may save dimensions at equal byte size.
+    const maxBytes = originalStat.size - (targetWidth === undefined ? 1 : 0);
+    for (const quality of qualities) {
+      let workingPath = input;
+      let workingBytes = originalStat.size;
+      let workingSnapshot = originalSnapshot;
+      const attemptDir = await mkdtemp(path.join(tempDir, "attempt-"));
 
-    const resizedSnapshot = await snapshotImage(resized, format);
-    const validationFailures = resizeValidationFailures(
-      originalSnapshot,
-      resizedSnapshot,
-      targetWidth,
-    );
-    if (validationFailures.length > 0) {
-      throw new UnsafeOptimizationError(
-        `Resized output failed validation: ${validationFailures.join(", ")}`,
-      );
+      if (targetWidth !== undefined) {
+        workingPath = path.join(
+          attemptDir,
+          `resized${path.extname(input).toLowerCase()}`,
+        );
+        await createResizedImage(
+          input,
+          workingPath,
+          format,
+          originalSnapshot,
+          targetWidth,
+          quality,
+        );
+        workingBytes = (await stat(workingPath)).size;
+
+        if (!needsOptimizer && workingBytes > maxBytes) {
+          await rm(attemptDir, { recursive: true, force: true });
+          continue;
+        }
+
+        workingSnapshot = await snapshotImage(workingPath, format);
+        const failures = resizeValidationFailures(
+          originalSnapshot,
+          workingSnapshot,
+          targetWidth,
+        );
+        if (failures.length > 0) {
+          throw new UnsafeOptimizationError(
+            `Resized output failed validation: ${failures.join(", ")}`,
+          );
+        }
+      }
+
+      const optimized = needsOptimizer
+        ? await chooseSmallestValidCandidate(
+            await buildCandidates(workingPath, format, attemptDir, tools),
+            format,
+            workingSnapshot,
+            workingBytes,
+          )
+        : undefined;
+      const finalPath = optimized?.path ?? workingPath;
+      const finalBytes = optimized?.bytes ?? workingBytes;
+      if (finalBytes > maxBytes) {
+        await rm(attemptDir, { recursive: true, force: true });
+        continue;
+      }
+
+      const originalBackupPath = await replaceSafely(input, finalPath, tempDir);
+      if (targetWidth === undefined) {
+        return {
+          status: "compressed",
+          ...original,
+          optimizedBytes: finalBytes,
+          originalBackupPath,
+        };
+      }
+
+      const resizedDimensions = displayDimensions(workingSnapshot);
+      return {
+        status: "resized",
+        ...original,
+        ...dimensions,
+        resizedBytes: finalBytes,
+        resizedWidth: resizedDimensions.width,
+        resizedHeight: resizedDimensions.height,
+        originalBackupPath,
+      };
     }
-
-    const resizedStat = await stat(resized);
-    const candidates = await buildCandidates(resized, format, tempDir, tools);
-    const optimized = await chooseSmallestValidCandidate(
-      candidates,
-      format,
-      resizedSnapshot,
-      resizedStat.size,
-    );
-    const finalPath = optimized?.path ?? resized;
-    const finalBytes = optimized?.bytes ?? resizedStat.size;
-
-    await replaceSafely(input, finalPath, tempDir);
-    const resizedDimensions = displayDimensions(resizedSnapshot);
+    if (targetWidth === undefined) return { status: "unchanged", ...original };
     return {
-      status: "resized",
-      format,
-      originalBytes: originalStat.size,
-      resizedBytes: finalBytes,
-      originalWidth: originalDimensions.width,
-      originalHeight: originalDimensions.height,
-      resizedWidth: resizedDimensions.width,
-      resizedHeight: resizedDimensions.height,
+      status: "unchanged",
+      ...original,
+      ...dimensions,
+      targetWidth,
+      reason: "would-increase-size",
     };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+// Keep the existing entry points for tests and local benchmark scripts.
+export function compressImage(
+  input: string,
+  tools: ToolPaths,
+): Promise<CompressionResult> {
+  return processImage(input, tools);
+}
+
+export function resizeImage(
+  input: string,
+  targetWidth: number,
+  tools: ToolPaths,
+): Promise<ResizeResult> {
+  return processImage(input, tools, targetWidth);
 }
 
 export function getBundledToolPaths(extensionRoot: string): ToolPaths {

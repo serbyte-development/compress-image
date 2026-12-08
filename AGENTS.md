@@ -39,7 +39,9 @@ AVIF is the clearest example: normal static 8/10/12-bit AVIF is supported throug
 
 The normal **Compress** action replaces the original only when the candidate is smaller and passes the format's validation contract.
 
-Never replace a file with a larger compression result.
+Before replacing a file, Compress and Resize save an exact sibling copy named `filename-original.ext`, using `-original-2`, `-original-3`, and so on if a backup already exists. Failed optimization before replacement and no-op operations create no backup. The sibling copy also provides rollback protection during replacement.
+
+Never replace a file with a larger compression or resize result. Resize may retain the same byte count if the dimensions are reduced.
 
 ### Keep destructive operations safe
 
@@ -49,7 +51,7 @@ Do not trade atomic replacement safety for implementation simplicity.
 
 ## How it works
 
-The main flow is:
+Both commands use one `processImage` pipeline, with an optional target width:
 
 ```text
 VS Code command
@@ -58,27 +60,17 @@ identify format / reject unsupported input
     ↓
 snapshot relevant image semantics
     ↓
-format-specific optimizer
+optional resize and encode / validate resize semantics
+    ↓
+format-specific optimizer when needed
     ↓
 validate candidate
     ↓
-choose smaller valid result
+enforce original byte budget
+    ↓
+save original sibling backup
     ↓
 atomic in-place replacement
-```
-
-Resize adds one step before optimization:
-
-```text
-decode / normalize visible orientation
-    ↓
-resize to requested width
-    ↓
-validate resize semantics
-    ↓
-run normal format optimizer
-    ↓
-atomic replacement
 ```
 
 Primary implementation files:
@@ -114,9 +106,12 @@ Required behavior:
 - no format conversion
 - no upscaling
 - use high-quality Lanczos3 resampling
-- run the resized result through the normal optimizer afterward
+- run PNG/JPEG resize output through its native optimizer; optimize WebP/GIF/AVIF in the Sharp resize encoding itself
+- never increase file size
 
 If the image is already at or below the requested width, do not enlarge it.
+
+Resize keeps lossy WebP sources lossy and prefers lossless encoding for lossless WebP and AVIF sources (AVIF encoding mode is not exposed by Sharp). JPEG starts at quality 95; lossy resize attempts use quality 90, 85, then 80 as needed. Each attempt uses the original image. Keep the original unchanged if no validated resize fits its original byte budget. WebP, GIF and AVIF resize use optimized Sharp encoding directly without a second optimization pass. Quality and ICC retries still start from the original.
 
 Animated GIF resize is supported while preserving frame count, timing, and loop behavior. APNG resize is intentionally rejected rather than risking flattening. Animated WebP is unsupported. AVIF sequence/multi-image input is unsupported.
 
@@ -128,7 +123,8 @@ For **Resize**:
 
 - apply EXIF orientation to the visible pixels before resizing
 - strip EXIF and IPTC rather than maintaining complex metadata rewrite logic
-- preserve ICC and XMP only because Sharp makes those paths trivial
+- preserve compatible ICC profiles and XMP where practical; if an encoder cannot retain an ICC profile, retry with Sharp's color-managed sRGB conversion
+- do not reject a resize solely because ICC or XMP metadata changed
 
 Do not add custom EXIF parsing, normalization, offset repair, thumbnail handling, or metadata reconstruction.
 

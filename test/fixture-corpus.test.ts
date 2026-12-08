@@ -103,6 +103,45 @@ test("fixed oriented JPEG resizes displayed width and strips EXIF", async () => 
   });
 });
 
+test("grayscale JPEG resizes with a compatible color profile", async () => {
+  await withFixtureCopy("jpeg/gray-profile.jpg", async (file) => {
+    const before = await sharp(file).metadata();
+    const beforeBytes = (await stat(file)).size;
+    assert.equal(before.space, "b-w");
+    assert.ok(before.icc);
+
+    const result = await resizeImage(file, 128, tools);
+    const after = await sharp(file).metadata();
+    assert.equal(result.status, "resized");
+    assert.equal(after.width, 128);
+    assert.equal(after.height, 85);
+    assert.equal(after.space, "srgb");
+    assert.ok(after.icc);
+    assert.notDeepEqual(after.icc, before.icc);
+    assert.ok((await stat(file)).size <= beforeBytes);
+  });
+});
+
+for (const [fixture, targetWidth] of [
+  ["webp/static-transparent.webp", 128],
+  ["gif/animated.gif", 24],
+  ["avif/static-8.avif", 64],
+] as const) {
+  test(`${fixture} resizes and optimizes in a single Sharp encoding`, async (t) => {
+    await withFixtureCopy(fixture, async (file) => {
+      const original = await readFile(file);
+      const encode = t.mock.method(sharp.prototype, "toFile");
+      const result = await resizeImage(file, targetWidth, tools);
+
+      assert.equal(result.status, "resized");
+      assert.equal(result.resizedWidth, targetWidth);
+      assert.ok(result.resizedBytes <= original.length);
+      assert.deepEqual(await readFile(result.originalBackupPath), original);
+      assert.equal(encode.mock.callCount(), 1);
+    });
+  });
+}
+
 test("fixed transparent WebP survives compression and resize pipeline", async () => {
   await withFixtureCopy("webp/static-transparent.webp", async (file) => {
     const before = await snapshotImage(file, "webp");

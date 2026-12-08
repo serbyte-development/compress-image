@@ -4,6 +4,7 @@ import {
   copyFile,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   stat,
   writeFile,
@@ -18,6 +19,7 @@ import {
   compressImage,
   getBundledToolPaths,
   getImageFormat,
+  processImage,
   resizeImage,
   snapshotImage,
   snapshotsMatch,
@@ -277,12 +279,50 @@ test("compresses an inefficient PNG and preserves decoded pixels and checked fie
 
     const before = await snapshotImage(file, "png");
     const beforeBytes = (await stat(file)).size;
+    const original = await readFile(file);
     const result = await compressImage(file, tools);
     const after = await snapshotImage(file, "png");
 
     assert.equal(result.status, "compressed");
+    assert.equal(
+      result.originalBackupPath,
+      path.join(dir, "image-original.png"),
+    );
+    assert.deepEqual(await readFile(result.originalBackupPath), original);
     assert.ok((await stat(file)).size < beforeBytes);
     assert.ok(snapshotsMatch(before, after));
+  });
+});
+
+test("compression preserves existing original backups and uses a numbered sibling", async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, "image.PNG");
+    const firstBackup = path.join(dir, "image-original.PNG");
+    const secondBackup = path.join(dir, "image-original-2.PNG");
+    await writeFile(firstBackup, "first backup");
+    await writeFile(secondBackup, "second backup");
+    await sharp({
+      create: {
+        width: 128,
+        height: 128,
+        channels: 3,
+        background: { r: 20, g: 40, b: 60 },
+      },
+    })
+      .png({ compressionLevel: 0 })
+      .toFile(file);
+    const original = await readFile(file);
+
+    const result = await compressImage(file, tools);
+
+    assert.equal(result.status, "compressed");
+    assert.equal(
+      result.originalBackupPath,
+      path.join(dir, "image-original-3.PNG"),
+    );
+    assert.deepEqual(await readFile(result.originalBackupPath), original);
+    assert.equal(await readFile(firstBackup, "utf8"), "first backup");
+    assert.equal(await readFile(secondBackup, "utf8"), "second backup");
   });
 });
 
@@ -553,13 +593,80 @@ test("resizes PNG by width only, preserves aspect ratio, and leaves optimized ou
       .png({ compressionLevel: 0 })
       .toFile(file);
 
+    const original = await readFile(file);
     const result = await resizeImage(file, 256, tools);
     const metadata = await sharp(file).metadata();
 
     assert.equal(result.status, "resized");
     assert.equal(metadata.width, 256);
     assert.equal(metadata.height, 768);
+    assert.equal(
+      result.originalBackupPath,
+      path.join(dir, "portrait-original.png"),
+    );
+    assert.deepEqual(await readFile(result.originalBackupPath), original);
     assert.equal((await compressImage(file, tools)).status, "unchanged");
+    assert.deepEqual((await readdir(dir)).sort(), [
+      "portrait-original.png",
+      "portrait.png",
+    ]);
+
+    const beforeSecondResize = await readFile(file);
+    const second = await resizeImage(file, 128, tools);
+    assert.equal(second.status, "resized");
+    assert.equal(
+      second.originalBackupPath,
+      path.join(dir, "portrait-original-2.png"),
+    );
+    assert.deepEqual(
+      await readFile(second.originalBackupPath),
+      beforeSecondResize,
+    );
+    assert.deepEqual(await readFile(result.originalBackupPath), original);
+  });
+});
+
+test("one pipeline handles compression, resizing, and no-op backup history", async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, "shared.png");
+    const width = 384;
+    const height = 256;
+    const pixels = Buffer.alloc(width * height * 3);
+    let state = 1234;
+    for (let i = 0; i < pixels.length; i += 1) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      pixels[i] = (state >>> 28) * 16;
+    }
+    await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 0 })
+      .toFile(file);
+    const original = await readFile(file);
+
+    const compressed = await processImage(file, tools);
+    assert.equal(compressed.status, "compressed");
+    assert.ok(compressed.optimizedBytes < original.length);
+    assert.deepEqual(await readFile(compressed.originalBackupPath), original);
+    const beforeResize = await readFile(file);
+
+    const resized = await processImage(file, tools, 64);
+    assert.equal(resized.status, "resized");
+    assert.ok(resized.resizedBytes <= beforeResize.length);
+    assert.equal(resized.resizedWidth, 64);
+    assert.equal(
+      resized.originalBackupPath,
+      path.join(dir, "shared-original-2.png"),
+    );
+    assert.deepEqual(await readFile(resized.originalBackupPath), beforeResize);
+    assert.deepEqual(await readFile(compressed.originalBackupPath), original);
+
+    const unchanged = await processImage(file, tools, 64);
+    assert.equal(unchanged.status, "unchanged");
+    assert.equal(unchanged.reason, "at-or-below-target");
+    assert.deepEqual((await readdir(dir)).sort(), [
+      "shared-original-2.png",
+      "shared-original.png",
+      "shared.png",
+    ]);
   });
 });
 
@@ -583,6 +690,7 @@ test("resize never upscales and leaves original bytes untouched", async () => {
     assert.equal(result.status, "unchanged");
     assert.equal(result.reason, "at-or-below-target");
     assert.deepEqual(await readFile(file), before);
+    assert.deepEqual(await readdir(dir), ["small.png"]);
   });
 });
 
@@ -653,17 +761,22 @@ test("resize intentionally strips EXIF metadata", async () => {
 test("resizes static WebP and keeps source format", async () => {
   await withTempDir(async (dir) => {
     const file = path.join(dir, "image.webp");
-    await sharp({
-      create: {
-        width: 160,
-        height: 90,
-        channels: 4,
-        background: { r: 40, g: 150, b: 80, alpha: 0.5 },
-      },
+    const pixels = Buffer.alloc(160 * 90 * 4);
+    let state = 1234;
+    for (let i = 0; i < pixels.length; i += 4) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      pixels[i] = state >>> 24;
+      pixels[i + 1] = (state >>> 16) & 255;
+      pixels[i + 2] = (state >>> 8) & 255;
+      pixels[i + 3] = 128;
+    }
+    await sharp(pixels, {
+      raw: { width: 160, height: 90, channels: 4 },
     })
       .webp({ lossless: true, effort: 0 })
       .toFile(file);
 
+    const beforeBytes = (await stat(file)).size;
     const result = await resizeImage(file, 80, tools);
     const metadata = await sharp(file).metadata();
 
@@ -671,6 +784,70 @@ test("resizes static WebP and keeps source format", async () => {
     assert.equal(metadata.format, "webp");
     assert.equal(metadata.width, 80);
     assert.equal(metadata.height, 45);
+    assert.equal(metadata.hasAlpha, true);
+    assert.ok((await stat(file)).size <= beforeBytes);
+    assert.ok((await readFile(file)).includes(Buffer.from("VP8L")));
+  });
+});
+
+test("resizes lossy WebP within its original byte budget", async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, "lossy.webp");
+    const width = 599;
+    const height = 301;
+    const pixels = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const i = (y * width + x) * 3;
+        const value =
+          128 +
+          60 * Math.sin(x / 17) +
+          40 * Math.cos(y / 11) +
+          20 * Math.sin((x + y) / 3);
+        pixels[i] = value;
+        pixels[i + 1] = (value + 50) % 256;
+        pixels[i + 2] = (value + 100) % 256;
+      }
+    }
+    await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .webp({ quality: 65 })
+      .toFile(file);
+
+    const beforeBytes = (await stat(file)).size;
+    const result = await resizeImage(file, 512, tools);
+    const metadata = await sharp(file).metadata();
+
+    assert.equal(result.status, "resized");
+    assert.equal(metadata.width, 512);
+    assert.equal(metadata.height, 257);
+    assert.ok((await stat(file)).size <= beforeBytes);
+    assert.equal((await readFile(file)).toString("ascii", 12, 16), "VP8 ");
+  });
+});
+
+test("keeps a highly compressed WebP unchanged when resizing would increase its size", async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, "checker.webp");
+    const width = 599;
+    const height = 301;
+    const pixels = Buffer.alloc(width * height * 3);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const i = (y * width + x) * 3;
+        const value = ((Math.floor(x / 12) + Math.floor(y / 12)) % 2) * 255;
+        pixels.fill(value, i, i + 3);
+      }
+    }
+    await sharp(pixels, { raw: { width, height, channels: 3 } })
+      .webp({ lossless: true, effort: 6 })
+      .toFile(file);
+    const before = await readFile(file);
+
+    const result = await resizeImage(file, 512, tools);
+
+    assert.equal(result.status, "unchanged");
+    assert.equal(result.reason, "would-increase-size");
+    assert.deepEqual(await readFile(file), before);
   });
 });
 
@@ -808,6 +985,10 @@ test("second compression pass is idempotent", async () => {
 
     assert.equal(second.status, "unchanged");
     assert.deepEqual(twice, once);
+    assert.deepEqual((await readdir(dir)).sort(), [
+      "image-original.png",
+      "image.png",
+    ]);
   });
 });
 
@@ -927,5 +1108,6 @@ test("optimizer failure leaves the original file untouched", async () => {
 
     await assert.rejects(() => compressImage(file, brokenTools));
     assert.deepEqual(await readFile(file), before);
+    assert.deepEqual(await readdir(dir), ["image.png"]);
   });
 });

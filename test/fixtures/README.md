@@ -14,6 +14,7 @@ Tests should prefer fixed files from this directory for product-level regression
 ## JPEG
 
 - `jpeg/oriented-exif.jpg` — fixed regression file derived once from the repository-owned VS Code screenshot and stored with EXIF orientation 6 and density metadata. Used to test displayed-width resize and EXIF stripping.
+- `jpeg/gray-profile.jpg` — synthetic sinusoidal grayscale gradient encoded with Sharp and a generated Little CMS D50 gray gamma 1.8 profile. Reproduces a real JPEG resize rejection when the grayscale profile is incompatible with RGB output; no downloaded image data is included.
 
 ## WebP
 

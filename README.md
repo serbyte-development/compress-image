@@ -1,6 +1,6 @@
 # Compress Image
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Serbyte-Development/compress-image/ci.yml?label=CI)](https://github.com/Serbyte-Development/compress-image/actions/workflows/ci.yml)
+[![CI](https://github.com/Serbyte-Development/compress-image/actions/workflows/ci.yml/badge.svg)](https://github.com/Serbyte-Development/compress-image/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 <!--
@@ -17,9 +17,15 @@ Compress and resize images directly from the VS Code Explorer.
 
 Right-click an image in the VS Code Explorer and open **Compress Image**. From there you can compress the image or resize it to 256px, 512px, or 1080px wide.
 
-Resize keeps the original aspect ratio, never crops or stretches the image, and never makes a small image larger. After resizing, the image is compressed automatically.
+Resize keeps the original aspect ratio, never crops or stretches the image, and never makes a small image larger. Images are optimized automatically as part of resizing.
+
+Resize never increases file size. JPEG, WebP, and AVIF may use high-quality lossy encoding to fit within the original file size. If the requested resize would still produce a larger file, the original is left unchanged.
+
+Resize preserves compatible color profiles where possible and converts incompatible profiles to sRGB. Metadata changes alone do not block resizing.
 
 Compression only replaces the original when the result is smaller and passes validation. If it cannot make the image smaller safely, the original is left alone.
+
+When compression or resizing succeeds, an exact copy of the original is saved beside the optimized file as `filename-original.ext`. Existing backups are preserved using numbered names such as `filename-original-2.ext`. Unchanged images do not produce backups.
 
 Everything runs locally. Your images never leave your machine.
 

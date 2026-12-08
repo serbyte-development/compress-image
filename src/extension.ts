@@ -1,11 +1,10 @@
 import * as vscode from "vscode";
 import path from "node:path";
 import {
-  compressImage,
   formatBytes,
   getBundledToolPaths,
   getImageFormat,
-  resizeImage,
+  processImage,
   UnsupportedImageError,
 } from "./compression.js";
 
@@ -54,47 +53,11 @@ function showOperationError(error: unknown): void {
 export function activate(context: vscode.ExtensionContext): void {
   const tools = getBundledToolPaths(context.extensionPath);
 
-  const compressCommand = vscode.commands.registerCommand(
-    "compressImage.compressImage",
-    async (resource?: vscode.Uri) => {
-      const uri = validateResource(resource);
-      if (!uri) return;
-
-      try {
-        const filename = displayFilename(uri.fsPath);
-        const result = await vscode.window.withProgress(
-          {
-            location: vscode.ProgressLocation.Notification,
-            title: `Compressing ${filename}...`,
-            cancellable: false,
-          },
-          () => compressImage(uri.fsPath, tools),
-        );
-
-        if (result.status === "unchanged") {
-          void vscode.window.showInformationMessage(
-            `Compress Image: ${filename} is already optimized.`,
-          );
-          return;
-        }
-
-        const saved = result.originalBytes - result.optimizedBytes;
-        const rawPercent = (saved / result.originalBytes) * 100;
-        const percent = Math.min(rawPercent, 99.9)
-          .toFixed(1)
-          .replace(/\.0$/, "");
-        void vscode.window.showInformationMessage(
-          `Compressed ${filename}: ${formatBytes(result.originalBytes)} → ${formatBytes(result.optimizedBytes)} (${percent}% smaller).`,
-        );
-      } catch (error) {
-        showOperationError(error);
-      }
-    },
-  );
-
-  const resizeCommands = [256, 512, 1080].map((targetWidth) =>
+  const commands = [undefined, 256, 512, 1080].map((targetWidth) =>
     vscode.commands.registerCommand(
-      `compressImage.resize${targetWidth}`,
+      targetWidth === undefined
+        ? "compressImage.compressImage"
+        : `compressImage.resize${targetWidth}`,
       async (resource?: vscode.Uri) => {
         const uri = validateResource(resource);
         if (!uri) return;
@@ -104,22 +67,40 @@ export function activate(context: vscode.ExtensionContext): void {
           const result = await vscode.window.withProgress(
             {
               location: vscode.ProgressLocation.Notification,
-              title: `Resizing ${filename} to ${targetWidth} px wide...`,
+              title:
+                targetWidth === undefined
+                  ? `Compressing ${filename}...`
+                  : `Resizing ${filename} to ${targetWidth} px wide...`,
               cancellable: false,
             },
-            () => resizeImage(uri.fsPath, targetWidth, tools),
+            () => processImage(uri.fsPath, tools, targetWidth),
           );
 
           if (result.status === "unchanged") {
             void vscode.window.showInformationMessage(
-              `Compress Image: ${filename} is ${result.originalWidth} px wide; no resize needed for ${targetWidth} px target.`,
+              !("reason" in result)
+                ? `Compress Image: ${filename} is already optimized.`
+                : result.reason === "would-increase-size"
+                  ? `Compress Image: kept ${filename} unchanged because resizing to ${result.targetWidth} px would increase its file size.`
+                  : `Compress Image: ${filename} is ${result.originalWidth} px wide; no resize needed for ${result.targetWidth} px target.`,
             );
             return;
           }
 
-          void vscode.window.showInformationMessage(
-            `Resized ${filename}: ${result.originalWidth}×${result.originalHeight} → ${result.resizedWidth}×${result.resizedHeight} px, ${formatBytes(result.originalBytes)} → ${formatBytes(result.resizedBytes)}.`,
-          );
+          const backup = ` Original saved as ${path.basename(result.originalBackupPath)}.`;
+          if (result.status === "compressed") {
+            const saved = result.originalBytes - result.optimizedBytes;
+            const percent = Math.min((saved / result.originalBytes) * 100, 99.9)
+              .toFixed(1)
+              .replace(/\.0$/, "");
+            void vscode.window.showInformationMessage(
+              `Compressed ${filename}: ${formatBytes(result.originalBytes)} → ${formatBytes(result.optimizedBytes)} (${percent}% smaller).${backup}`,
+            );
+          } else {
+            void vscode.window.showInformationMessage(
+              `Resized ${filename}: ${result.originalWidth}×${result.originalHeight} → ${result.resizedWidth}×${result.resizedHeight} px, ${formatBytes(result.originalBytes)} → ${formatBytes(result.resizedBytes)}.${backup}`,
+            );
+          }
         } catch (error) {
           showOperationError(error);
         }
@@ -127,7 +108,7 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
   );
 
-  context.subscriptions.push(compressCommand, ...resizeCommands);
+  context.subscriptions.push(...commands);
 }
 
 export function deactivate(): void {}
