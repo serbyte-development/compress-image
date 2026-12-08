@@ -125,24 +125,49 @@ const submenuLabels = new Map(
 );
 if (
   submenuLabels.get("compressImage.menu") !== "Compress Image" ||
-  submenuLabels.size !== 1
+  submenuLabels.get("compressImage.resizeMenu") !== "Resize" ||
+  submenuLabels.get("compressImage.convertMenu") !== "Convert to" ||
+  submenuLabels.size !== 3
 ) {
   throw new Error("VSIX Compress Image submenu contributions are unexpected");
 }
 
 const rootMenu = manifestPackage.contributes?.menus?.["compressImage.menu"];
-const expectedCommands = [
-  "compressImage.compressImage",
+const expectedRoot = [
+  { command: "compressImage.compressImage", group: "1_compress" },
+  { submenu: "compressImage.resizeMenu", group: "2_resize" },
+  { submenu: "compressImage.convertMenu", group: "3_convert" },
+];
+if (JSON.stringify(rootMenu) !== JSON.stringify(expectedRoot)) {
+  throw new Error("VSIX Compress Image submenu contents are unexpected");
+}
+
+const expectedResizeCommands = [
   "compressImage.resize256",
   "compressImage.resize512",
   "compressImage.resize1080",
 ];
 if (
-  !Array.isArray(rootMenu) ||
-  rootMenu.length !== expectedCommands.length ||
-  rootMenu.some((item, index) => item?.command !== expectedCommands[index])
+  JSON.stringify(
+    manifestPackage.contributes.menus["compressImage.resizeMenu"]?.map(
+      (item) => item.command,
+    ),
+  ) !== JSON.stringify(expectedResizeCommands)
 ) {
-  throw new Error("VSIX Compress Image submenu contents are unexpected");
+  throw new Error("VSIX Resize submenu contents are unexpected");
+}
+
+const expectedConvertCommands = ["PNG", "JPEG", "WEBP", "GIF", "AVIF"].map(
+  (format) => `compressImage.convert${format}`,
+);
+if (
+  JSON.stringify(
+    manifestPackage.contributes.menus["compressImage.convertMenu"]?.map(
+      (item) => item.command,
+    ),
+  ) !== JSON.stringify(expectedConvertCommands)
+) {
+  throw new Error("VSIX Convert to submenu contents are unexpected");
 }
 
 const sharpTarget = expectedTarget.replace("win32-", "win32-");

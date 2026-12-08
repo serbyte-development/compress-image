@@ -1,9 +1,13 @@
 import * as vscode from "vscode";
 import path from "node:path";
 import {
+  DEFAULT_IMAGE_SETTINGS,
   formatBytes,
   getBundledToolPaths,
   getImageFormat,
+  IMAGE_FORMATS,
+  type ImageSettings,
+  type ImageTarget,
   processImage,
   UnsupportedImageError,
 } from "./compression.js";
@@ -50,14 +54,39 @@ function showOperationError(error: unknown): void {
   void vscode.window.showErrorMessage(`Compress Image failed: ${message}`);
 }
 
+function imageSettings(uri: vscode.Uri): ImageSettings {
+  const config = vscode.workspace.getConfiguration("compressImage", uri);
+  return {
+    compressionMode: config.get(
+      "compressionMode",
+      DEFAULT_IMAGE_SETTINGS.compressionMode,
+    ),
+    quality: config.get("quality", DEFAULT_IMAGE_SETTINGS.quality),
+    maxColors: config.get("maxColors", DEFAULT_IMAGE_SETTINGS.maxColors),
+    preserveOriginal: config.get(
+      "preserveOriginal",
+      DEFAULT_IMAGE_SETTINGS.preserveOriginal,
+    ),
+  };
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const tools = getBundledToolPaths(context.extensionPath);
 
-  const commands = [undefined, 256, 512, 1080].map((targetWidth) =>
+  const targets: (ImageTarget | undefined)[] = [
+    undefined,
+    256,
+    512,
+    1080,
+    ...IMAGE_FORMATS,
+  ];
+  const commands = targets.map((target) =>
     vscode.commands.registerCommand(
-      targetWidth === undefined
+      target === undefined
         ? "compressImage.compressImage"
-        : `compressImage.resize${targetWidth}`,
+        : typeof target === "number"
+          ? `compressImage.resize${target}`
+          : `compressImage.convert${target.toUpperCase()}`,
       async (resource?: vscode.Uri) => {
         const uri = validateResource(resource);
         if (!uri) return;
@@ -68,12 +97,14 @@ export function activate(context: vscode.ExtensionContext): void {
             {
               location: vscode.ProgressLocation.Notification,
               title:
-                targetWidth === undefined
+                target === undefined
                   ? `Compressing ${filename}...`
-                  : `Resizing ${filename} to ${targetWidth} px wide...`,
+                  : typeof target === "number"
+                    ? `Resizing ${filename} to ${target} px wide...`
+                    : `Converting ${filename} to ${target.toUpperCase()}...`,
               cancellable: false,
             },
-            () => processImage(uri.fsPath, tools, targetWidth),
+            () => processImage(uri.fsPath, tools, target, imageSettings(uri)),
           );
 
           if (result.status === "unchanged") {
@@ -87,7 +118,16 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
           }
 
-          const backup = ` Original saved as ${path.basename(result.originalBackupPath)}.`;
+          if (result.status === "converted") {
+            void vscode.window.showInformationMessage(
+              `Converted ${filename} to ${path.basename(result.outputPath)}: ${formatBytes(result.originalBytes)} → ${formatBytes(result.convertedBytes)}. Original preserved.`,
+            );
+            return;
+          }
+
+          const backup = result.originalBackupPath
+            ? ` Original saved as ${path.basename(result.originalBackupPath)}.`
+            : "";
           if (result.status === "compressed") {
             const saved = result.originalBytes - result.optimizedBytes;
             const percent = Math.min((saved / result.originalBytes) * 100, 99.9)

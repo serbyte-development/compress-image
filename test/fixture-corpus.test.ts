@@ -136,6 +136,7 @@ for (const [fixture, targetWidth] of [
       assert.equal(result.status, "resized");
       assert.equal(result.resizedWidth, targetWidth);
       assert.ok(result.resizedBytes <= original.length);
+      assert.ok(result.originalBackupPath);
       assert.deepEqual(await readFile(result.originalBackupPath), original);
       assert.equal(encode.mock.callCount(), 1);
     });

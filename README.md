@@ -9,13 +9,15 @@
 [![Open VSX Version](https://img.shields.io/open-vsx/v/serbytedevelopment/compress-images)](https://open-vsx.org/extension/serbytedevelopment/compress-images)
 -->
 
-Compress and resize images directly from the VS Code Explorer.
-
-![Compress Image Explorer menu](images/compress-image-menu-item.png)
+Compress, resize and convert images directly from the VS Code Explorer.
 
 ## How it works
 
-Right-click an image in the VS Code Explorer and open **Compress Image**. From there you can compress the image or resize it to 256px, 512px, or 1080px wide.
+Right-click an image in the VS Code Explorer and open **Compress Image**.
+
+- **Compress** optimizes the image in place.
+- **Resize** offers 256px, 512px and 1080px widths.
+- **Convert to** offers PNG, JPEG, WebP, GIF and AVIF, excluding the source format.
 
 Resize keeps the original aspect ratio, never crops or stretches the image, and never makes a small image larger. Images are optimized automatically as part of resizing.
 
@@ -25,22 +27,37 @@ Resize preserves compatible color profiles where possible and converts incompati
 
 Compression only replaces the original when the result is smaller and passes validation. If it cannot make the image smaller safely, the original is left alone.
 
-When compression or resizing succeeds, an exact copy of the original is saved beside the optimized file as `filename-original.ext`. Existing backups are preserved using numbered names such as `filename-original-2.ext`. Unchanged images do not produce backups.
+By default, when compression or resizing succeeds, an exact copy of the original is saved beside the optimized file as `filename-original.ext`. Existing backups are preserved using numbered names such as `filename-original-2.ext`. Unchanged images do not produce backups.
+
+Conversion saves a new file beside the untouched source, keeping its displayed dimensions. Existing files are preserved using numbered names, such as `photo-2.webp`. Conversion may increase file size depending on the target format. PNG, WebP and AVIF retain transparency. JPEG uses a white background, or black for predominantly white images. GIF uses a limited color palette and binary transparency; a faint image that would disappear is flattened instead. Animated and multi-image conversion is unsupported.
 
 Everything runs locally. Your images never leave your machine.
+
+## Settings
+
+Open **Settings → Extensions → Compress Image**, or search for `@ext:serbytedevelopment.compress-images`. Preferences can be set globally or per workspace.
+
+| Setting           | Default       | Behavior                                                                                                                                      |
+| ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compression Mode  | Lossless      | Choose Lossless or Lossy.                                                                                                                     |
+| Quality           | 90            | JPEG, WebP and AVIF encoding quality (1–100).                                                                                                 |
+| Max Colors        | 0 (unlimited) | PNG and GIF palette limit (2–256, including transparency). The encoder may use fewer colors. GIF always has a maximum of 256 palette entries. |
+| Preserve Original | On            | Keep the original sibling after Compress or Resize. Conversion always preserves its source.                                                   |
+
+Quality and Max Colors only apply in Lossy mode. Lossless retains the default encoding behavior, including the inherent quality changes of resizing and conversion to JPEG or GIF. Lossy compression preserves displayed dimensions; animated PNG compression remains lossless. Compress and Resize retain the file-size safeguard in both modes.
 
 ![Compress Image result notification](images/compress-image-snackbar-item.png)
 
 ## Supported formats
 
-| Format     | Compress      | Resize                   |
-| ---------- | ------------- | ------------------------ |
-| PNG        | Yes           | Yes                      |
-| APNG       | Yes           | No                       |
-| JPEG / JPG | Yes           | Yes                      |
-| WebP       | Static images | Static images            |
-| GIF        | Yes           | Yes, including animation |
-| AVIF       | Static images | Static images            |
+| Format     | Compress      | Resize                   | Convert       |
+| ---------- | ------------- | ------------------------ | ------------- |
+| PNG        | Yes           | Yes                      | Yes           |
+| APNG       | Yes           | No                       | No            |
+| JPEG / JPG | Yes           | Yes                      | Yes           |
+| WebP       | Static images | Static images            | Static images |
+| GIF        | Yes           | Yes, including animation | Static images |
+| AVIF       | Static images | Static images            | Static images |
 
 Animated WebP, APNG resizing, AVIF image sequences, and multi-image AVIF files are not supported. HEIC, TIFF, BMP, SVG, and other formats are also currently unsupported.
 

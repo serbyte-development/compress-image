@@ -64,11 +64,11 @@ npm run package:vsix
 Then exercise the release orchestrator without publishing:
 
 ```sh
-/Users/austinserb/Desktop/agent-workspace/tools/oss-release/run check \
+node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js check \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
   --version 0.1.0
 
-/Users/austinserb/Desktop/agent-workspace/tools/oss-release/run publish \
+node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js publish \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
   --version 0.1.0 \
   --dry-run
@@ -81,7 +81,7 @@ The dry run should show one tag operation, a GitHub Release using collected `*.v
 Only after the final explicit publish approval:
 
 ```sh
-/Users/austinserb/Desktop/agent-workspace/tools/oss-release/run publish \
+node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js publish \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
   --version 0.1.0
 ```

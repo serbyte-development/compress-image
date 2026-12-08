@@ -2,7 +2,7 @@
 
 Compress Image includes or bundles the following third-party software. Their licenses apply to those components; the extension's own source is MIT licensed.
 
-## OxiPNG 10.2.0
+## OxiPNG 10.2.1
 
 - Project: https://github.com/shssoichiro/oxipng
 - License: MIT

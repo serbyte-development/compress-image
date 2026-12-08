@@ -10,8 +10,9 @@ The user can right-click a supported image and choose:
 
 - **Compress Image ▸ Compress**
 - **Compress Image ▸ Resize ▸ 256 px / 512 px / 1080 px**
+- **Compress Image ▸ Convert to ▸ PNG / JPEG / WebP / GIF / AVIF**
 
-The extension modifies the selected file in place. It does not upload images, convert formats, expose quality controls, or require configuration.
+Compress and Resize modify the selected file in place after saving an original backup. Convert to creates a new sibling image while leaving the source unchanged. The extension never uploads images and requires no configuration. Optional preferences live in the native VS Code/Cursor Settings UI.
 
 Supported v1 formats are PNG/APNG, JPEG, static WebP, GIF, and normal static 8/10/12-bit AVIF. Animated WebP and AVIF sequence/multi-image containers are rejected. HEIC is intentionally unsupported.
 
@@ -27,7 +28,7 @@ When a tiny invisible or near-invisible degradation substantially reduces implem
 
 ### Best-effort lossless
 
-The product goal is **best-effort lossless**, not mathematical losslessness at any cost.
+The default compression mode is **best-effort lossless**, not mathematical losslessness at any cost. Users can opt into lossy compression.
 
 Prefer truly lossless optimization when it is straightforward. Existing exact paths such as PNG, JPEG coefficient optimization, WebP, and GIF should remain strict where that strictness is cheap and reliable.
 
@@ -39,7 +40,7 @@ AVIF is the clearest example: normal static 8/10/12-bit AVIF is supported throug
 
 The normal **Compress** action replaces the original only when the candidate is smaller and passes the format's validation contract.
 
-Before replacing a file, Compress and Resize save an exact sibling copy named `filename-original.ext`, using `-original-2`, `-original-3`, and so on if a backup already exists. Failed optimization before replacement and no-op operations create no backup. The sibling copy also provides rollback protection during replacement.
+Before replacing a file, Compress and Resize save an exact sibling copy named `filename-original.ext`, using `-original-2`, `-original-3`, and so on if a backup already exists. Failed optimization before replacement and no-op operations create no backup. The sibling copy also provides rollback protection during replacement. If Preserve Original is disabled, remove the recovery copy after successful replacement or restoration. Keep it if restoration fails.
 
 Never replace a file with a larger compression or resize result. Resize may retain the same byte count if the dimensions are reduced.
 
@@ -51,7 +52,7 @@ Do not trade atomic replacement safety for implementation simplicity.
 
 ## How it works
 
-Both commands use one `processImage` pipeline, with an optional target width:
+All commands use one `processImage` pipeline, with an optional target width or format:
 
 ```text
 VS Code command
@@ -60,17 +61,15 @@ identify format / reject unsupported input
     ↓
 snapshot relevant image semantics
     ↓
-optional resize and encode / validate resize semantics
+optional resize or format conversion / validate transformed image
     ↓
 format-specific optimizer when needed
     ↓
 validate candidate
     ↓
-enforce original byte budget
+enforce original byte budget for in-place operations
     ↓
-save original sibling backup
-    ↓
-atomic in-place replacement
+save original sibling backup and replace, or save converted sibling
 ```
 
 Primary implementation files:
@@ -92,6 +91,15 @@ Use the strongest practical existing tool without introducing unnecessary infras
 
 Sharp is the common encoder for WebP/GIF/AVIF, image decoder/metadata layer, and resize implementation. OxiPNG and MozJPEG are the only separate native optimization tools retained because benchmarks showed they still justify their complexity.
 
+## Settings
+
+Use only the native extension configuration contributed in `package.json`, read per image at command execution. Default settings are `compressionMode: lossless`, `quality: 90`, `maxColors: 0`, and `preserveOriginal: true`.
+
+- Lossless ignores Quality and Max Colors and retains existing behavior for all actions. Resize and conversion still require encoding and may inherently reduce quality.
+- Lossy uses the configured quality (1–100) for JPEG, WebP and AVIF, with no automatic reduction below the chosen value. Max Colors (0 for no additional limit, or 2–256) applies to PNG and GIF palettes, including transparency entries. Round down to supported palette capacities. APNG compression remains lossless.
+- Lossy compression uses the shared encoding path, preserves displayed dimensions and animation controls, and keeps the original if the validated result is not smaller. It uses the same metadata policy as resizing.
+- Preserve Original controls persistent backups for Compress and Resize independently of mode. Conversion always retains the source. Rollback protection remains enabled.
+
 ## Resize contract
 
 Resize presets are always **target width**, never longest edge.
@@ -111,19 +119,25 @@ Required behavior:
 
 If the image is already at or below the requested width, do not enlarge it.
 
-Resize keeps lossy WebP sources lossy and prefers lossless encoding for lossless WebP and AVIF sources (AVIF encoding mode is not exposed by Sharp). JPEG starts at quality 95; lossy resize attempts use quality 90, 85, then 80 as needed. Each attempt uses the original image. Keep the original unchanged if no validated resize fits its original byte budget. WebP, GIF and AVIF resize use optimized Sharp encoding directly without a second optimization pass. Quality and ICC retries still start from the original.
+In the default mode, resize keeps lossy WebP sources lossy and prefers lossless encoding for lossless WebP and AVIF sources (AVIF encoding mode is not exposed by Sharp). JPEG starts at quality 95; lossy resize attempts use quality 90, 85, then 80 as needed. In lossy mode use the selected quality and color limit. Each attempt uses the original image. Keep the original unchanged if no validated resize fits its original byte budget. WebP, GIF and AVIF resize use optimized Sharp encoding directly without a second optimization pass. Quality and ICC retries still start from the original.
 
 Animated GIF resize is supported while preserving frame count, timing, and loop behavior. APNG resize is intentionally rejected rather than risking flattening. Animated WebP is unsupported. AVIF sequence/multi-image input is unsupported.
+
+## Conversion contract
+
+Static PNG, JPEG, WebP, GIF and AVIF can convert to any other supported static format. Preserve displayed dimensions and the source file, use the destination extension (`.jpg` for JPEG), and number collisions (`image-2.webp`, etc.). Conversion can increase file size. Reject animated and multi-image inputs, including APNG, rather than flattening frames. Same-format conversion is unavailable.
+
+Use the shared Sharp transform and encoding path, followed by OxiPNG or MozJPEG for PNG/JPEG output. By default, WebP and AVIF use lossless encoding; JPEG uses quality 95; GIF quantizes to a 256-color palette with binary transparency. Lossy mode uses the configured quality and color limit. Preserve alpha in formats that support it. Flatten JPEG transparency to white by default, or black when at least 85% of opacity-weighted visible pixels are near white (RGB channels at least 235, sampled at up to 128px). Ignore hidden RGB. For GIF, use binary alpha; flatten with the same matte rule if every visible pixel would otherwise become transparent.
 
 ## Metadata policy
 
 Metadata is secondary to a simple and reliable image pipeline.
 
-For **Resize**:
+For **Resize** and **Convert to**:
 
 - apply EXIF orientation to the visible pixels before resizing
 - strip EXIF and IPTC rather than maintaining complex metadata rewrite logic
-- preserve compatible ICC profiles and XMP where practical; if an encoder cannot retain an ICC profile, retry with Sharp's color-managed sRGB conversion
+- preserve compatible ICC profiles and XMP where practical during resize; use Sharp's color-managed sRGB conversion for conversion and incompatible resize profiles
 - do not reject a resize solely because ICC or XMP metadata changed
 
 Do not add custom EXIF parsing, normalization, offset repair, thumbnail handling, or metadata reconstruction.
@@ -166,6 +180,8 @@ Prefer rejecting unusual variants over creating complicated support paths.
 ## Development
 
 Node.js 22+ is expected for the current tooling.
+
+Keep extension runtime types aligned with the Node 20 bundle target and the minimum supported VS Code API version (1.96). Upgrade tooling and runtime dependencies independently of that compatibility floor. The scoped VSCE minimatch override addresses development-time security advisories until VSCE adopts the fixed dependency upstream.
 
 Common checks:
 

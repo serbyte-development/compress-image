@@ -25,6 +25,11 @@ for (const command of [
   "compressImage.resize256",
   "compressImage.resize512",
   "compressImage.resize1080",
+  "compressImage.convertPNG",
+  "compressImage.convertJPEG",
+  "compressImage.convertWEBP",
+  "compressImage.convertGIF",
+  "compressImage.convertAVIF",
 ]) {
   if (!registeredCommands.has(command)) {
     throw new Error(`Bundle did not register ${command} during activation`);

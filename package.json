@@ -1,7 +1,7 @@
 {
   "name": "compress-images",
   "displayName": "Compress Image",
-  "description": "Lossless image compression + simple resizing in VS Code and Cursor.",
+  "description": "Image compression, resizing and format conversion in VS Code and Cursor.",
   "version": "0.1.0",
   "publisher": "serbytedevelopment",
   "license": "MIT",
@@ -66,6 +66,54 @@
   },
   "main": "./dist/extension.js",
   "contributes": {
+    "configuration": {
+      "title": "Compress Image",
+      "properties": {
+        "compressImage.compressionMode": {
+          "type": "string",
+          "enum": [
+            "lossless",
+            "lossy"
+          ],
+          "enumDescriptions": [
+            "Preserve image quality during compression.",
+            "Allow quality reduction and palette quantization."
+          ],
+          "default": "lossless",
+          "description": "Compression mode. Lossless ignores Quality and Max Colors. Resize and conversion still encode as required by the target format.",
+          "scope": "resource",
+          "order": 1
+        },
+        "compressImage.quality": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 90,
+          "description": "Encoding quality for JPEG, WebP and AVIF. Only applies when Compression Mode is Lossy.",
+          "scope": "resource",
+          "order": 2
+        },
+        "compressImage.maxColors": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256,
+          "not": {
+            "const": 1
+          },
+          "default": 0,
+          "description": "Maximum palette colors for PNG and GIF (2–256). Use 0 for no additional limit. Only applies when Compression Mode is Lossy. Animated PNG remains lossless.",
+          "scope": "resource",
+          "order": 3
+        },
+        "compressImage.preserveOriginal": {
+          "type": "boolean",
+          "default": true,
+          "description": "Save an original copy beside images modified by Compress or Resize. Conversion always preserves the source.",
+          "scope": "resource",
+          "order": 4
+        }
+      }
+    },
     "commands": [
       {
         "command": "compressImage.compressImage",
@@ -74,17 +122,42 @@
       },
       {
         "command": "compressImage.resize256",
-        "title": "Resize - 256px",
+        "title": "256px",
         "category": "Compress Image"
       },
       {
         "command": "compressImage.resize512",
-        "title": "Resize - 512px",
+        "title": "512px",
         "category": "Compress Image"
       },
       {
         "command": "compressImage.resize1080",
-        "title": "Resize - 1080px",
+        "title": "1080px",
+        "category": "Compress Image"
+      },
+      {
+        "command": "compressImage.convertPNG",
+        "title": "PNG",
+        "category": "Compress Image"
+      },
+      {
+        "command": "compressImage.convertJPEG",
+        "title": "JPEG",
+        "category": "Compress Image"
+      },
+      {
+        "command": "compressImage.convertWEBP",
+        "title": "WebP",
+        "category": "Compress Image"
+      },
+      {
+        "command": "compressImage.convertGIF",
+        "title": "GIF",
+        "category": "Compress Image"
+      },
+      {
+        "command": "compressImage.convertAVIF",
+        "title": "AVIF",
         "category": "Compress Image"
       }
     ],
@@ -92,6 +165,14 @@
       {
         "id": "compressImage.menu",
         "label": "Compress Image"
+      },
+      {
+        "id": "compressImage.resizeMenu",
+        "label": "Resize"
+      },
+      {
+        "id": "compressImage.convertMenu",
+        "label": "Convert to"
       }
     ],
     "menus": {
@@ -108,16 +189,53 @@
           "group": "1_compress"
         },
         {
+          "submenu": "compressImage.resizeMenu",
+          "group": "2_resize"
+        },
+        {
+          "submenu": "compressImage.convertMenu",
+          "group": "3_convert"
+        }
+      ],
+      "compressImage.resizeMenu": [
+        {
           "command": "compressImage.resize256",
-          "group": "2_resize@1"
+          "group": "1_resize@1"
         },
         {
           "command": "compressImage.resize512",
-          "group": "2_resize@2"
+          "group": "1_resize@2"
         },
         {
           "command": "compressImage.resize1080",
-          "group": "2_resize@3"
+          "group": "1_resize@3"
+        }
+      ],
+      "compressImage.convertMenu": [
+        {
+          "command": "compressImage.convertPNG",
+          "when": "resourceExtname =~ /\\.(jpe?g|webp|gif|avif)$/i",
+          "group": "1_convert@1"
+        },
+        {
+          "command": "compressImage.convertJPEG",
+          "when": "resourceExtname =~ /\\.(png|apng|webp|gif|avif)$/i",
+          "group": "1_convert@2"
+        },
+        {
+          "command": "compressImage.convertWEBP",
+          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|gif|avif)$/i",
+          "group": "1_convert@3"
+        },
+        {
+          "command": "compressImage.convertGIF",
+          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|webp|avif)$/i",
+          "group": "1_convert@4"
+        },
+        {
+          "command": "compressImage.convertAVIF",
+          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|webp|gif)$/i",
+          "group": "1_convert@5"
         }
       ],
       "commandPalette": [
@@ -131,6 +249,26 @@
         },
         {
           "command": "compressImage.resize1080",
+          "when": "false"
+        },
+        {
+          "command": "compressImage.convertPNG",
+          "when": "false"
+        },
+        {
+          "command": "compressImage.convertJPEG",
+          "when": "false"
+        },
+        {
+          "command": "compressImage.convertWEBP",
+          "when": "false"
+        },
+        {
+          "command": "compressImage.convertGIF",
+          "when": "false"
+        },
+        {
+          "command": "compressImage.convertAVIF",
           "when": "false"
         }
       ]
@@ -152,18 +290,23 @@
     "benchmark:compression": "tsx scripts/benchmark-compression.ts"
   },
   "dependencies": {
-    "sharp": "^0.35.3"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "@types/vscode": "^1.96.0",
+    "@types/node": "20.19.43",
+    "@types/vscode": "1.96.0",
     "@upng/upng-js": "^2.2.2",
-    "@vscode/vsce": "^3.9.2",
+    "@vscode/vsce": "^4.1.1",
     "cmake-runtime": "^4.3.1",
     "esbuild": "^0.28.2",
-    "prettier": "^3.9.6",
-    "tsx": "^4.23.12",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "yauzl": "^3.2.0"
+    "yauzl": "^3.4.0"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.11"
+    }
   }
 }

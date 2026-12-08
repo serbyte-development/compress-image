@@ -14,4 +14,7 @@
 - Compression replaces originals only when a validated result is smaller. Resize also enforces the original byte budget, preserves lossy WebP encoding, and uses bounded high-quality lossy fallbacks for JPEG, WebP, and AVIF when needed. If no acceptable resize fits, the original stays unchanged.
 - Resize retries incompatible ICC profiles with a color-managed sRGB conversion and no longer rejects results based solely on ICC/XMP byte differences.
 - Compress and Resize save the original image as a sibling `-original` file before replacement, with numbered names to avoid overwriting existing backups.
+- Nested Resize and Convert to submenus. Convert between static PNG, JPEG, WebP, GIF and AVIF using the shared processing pipeline, preserving the source and avoiding filename collisions. JPEG uses an automatic white or black matte for transparency; GIF uses binary transparency. Animated conversion is rejected safely.
+- Native extension settings for lossless/lossy compression, quality, max colors and original preservation. Defaults retain existing behavior; lossy settings apply to compression, resizing and conversion.
+- Updated Sharp to 0.35.6 with upstream native-library security fixes, OxiPNG to 10.2.1, and compatible development and packaging tools.
 - Platform-specific packages for macOS arm64/x64, Linux arm64/x64, and Windows x64.

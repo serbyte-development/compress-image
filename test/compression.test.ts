@@ -246,7 +246,7 @@ test("bundles expected native optimizer versions", async () => {
   const oxipng = await execFileAsync(tools.oxipng, ["--version"]);
   const jpegtran = await execFileAsync(tools.jpegtran, ["-version"]);
 
-  assert.match(`${oxipng.stdout}${oxipng.stderr}`, /oxipng 10\.2\.0/);
+  assert.match(`${oxipng.stdout}${oxipng.stderr}`, /oxipng 10\.2\.1/);
   assert.match(
     `${jpegtran.stdout}${jpegtran.stderr}`,
     /mozjpeg version 4\.1\.5/,
@@ -645,6 +645,7 @@ test("one pipeline handles compression, resizing, and no-op backup history", asy
     const compressed = await processImage(file, tools);
     assert.equal(compressed.status, "compressed");
     assert.ok(compressed.optimizedBytes < original.length);
+    assert.ok(compressed.originalBackupPath);
     assert.deepEqual(await readFile(compressed.originalBackupPath), original);
     const beforeResize = await readFile(file);
 
