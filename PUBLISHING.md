@@ -1,16 +1,16 @@
 # Publishing Compress Image
 
-Compress Image releases are orchestrated by the workspace `oss-release` tool. Publishing remains a hard manual gate: checks and dry runs are safe, but do not create the release tag or submit v0.1.0 to either registry without Austin's explicit approval immediately before the real publish command.
+Compress Image releases are orchestrated by the workspace `oss-release` tool. Publishing remains a hard manual gate: checks and dry runs are safe, but do not create a release tag or submit a new version to either registry without Austin's explicit approval immediately before the real publish command.
 
 ## Distribution targets
 
-The same `0.1.0` extension identity is released to:
+The same extension version and identity are released to:
 
 - GitHub Releases — durable source of the exact platform VSIX files.
 - Visual Studio Marketplace — `serbytedevelopment.compress-images` for VS Code.
 - Open VSX — `serbytedevelopment/compress-images` for Cursor and other Open VSX consumers.
 
-v0.1.0 has no universal fallback package. It ships exactly five platform-specific VSIX files:
+The extension has no universal fallback package. Each release ships exactly five platform-specific VSIX files:
 
 - `darwin-arm64`
 - `darwin-x64`
@@ -53,7 +53,7 @@ Never commit or print the token.
 
 ## Before the real release
 
-The release commit must already contain version `0.1.0`, be on `main`, have a clean working tree, and be pushed to the private/public destination repo as appropriate for the launch stage.
+The release commit must already contain the intended version, be on `main`, have a clean working tree, and be pushed to the destination repository. The examples below use `0.2.0`.
 
 Run the ordinary extension validation first:
 
@@ -66,15 +66,15 @@ Then exercise the release orchestrator without publishing:
 ```sh
 node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js check \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
-  --version 0.1.0
+  --version 0.2.0
 
 node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js publish \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --dry-run
 ```
 
-The dry run should show one tag operation, a GitHub Release using collected `*.vsix` artifacts, Open VSX publishing from collected `*.vsix` artifacts, and a Marketplace trusted-workflow dispatch carrying `release_tag=v0.1.0` plus `vscode_artifact_names=<exact-vsix-names>`.
+The dry run should show one tag operation, a GitHub Release using collected `*.vsix` artifacts, Open VSX publishing from collected `*.vsix` artifacts, and a Marketplace trusted-workflow dispatch carrying `release_tag=v0.2.0` plus `vscode_artifact_names=<exact-vsix-names>`.
 
 ## Real release
 
@@ -83,7 +83,7 @@ Only after the final explicit publish approval:
 ```sh
 node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js publish \
   --repo /Users/austinserb/Desktop/agent-workspace/projects/compress-image \
-  --version 0.1.0
+  --version 0.2.0
 ```
 
 Observe every stage. If any registry or workflow fails, stop and inspect the exact failure rather than blindly retrying or rebuilding different artifacts.
@@ -98,12 +98,12 @@ After both registries report the version live:
 4. Confirm the Open VSX version appears in Cursor.
 5. Uncomment the Marketplace/Open VSX badges in `README.md` only after the listings exist.
 
-## v0.1.0 listing copy
+## Listing copy
 
 **Name:** Compress Image
 
-**Short description:** Lossless image compression + simple resizing in VS Code and Cursor.
+**Short description:** Image compression, resizing and format conversion in VS Code and Cursor.
 
-**Primary promise:** Right-click an image to compress it in place or resize it to 256, 512, or 1080 px. No uploads, configuration, or quality sliders.
+**Primary promise:** Right-click an image to compress, resize or convert it locally. Optional settings control compression quality, palette colors and original preservation.
 
 The full Marketplace body comes from `README.md`; release notes come from `CHANGELOG.md`.

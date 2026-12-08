@@ -3,11 +3,9 @@
 [![CI](https://github.com/Serbyte-Development/compress-image/actions/workflows/ci.yml/badge.svg)](https://github.com/Serbyte-Development/compress-image/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
-<!--
 [![Visual Studio Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/serbytedevelopment.compress-images)](https://marketplace.visualstudio.com/items?itemName=serbytedevelopment.compress-images)
 [![Visual Studio Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/serbytedevelopment.compress-images)](https://marketplace.visualstudio.com/items?itemName=serbytedevelopment.compress-images)
 [![Open VSX Version](https://img.shields.io/open-vsx/v/serbytedevelopment/compress-images)](https://open-vsx.org/extension/serbytedevelopment/compress-images)
--->
 
 Compress, resize and convert images directly from the VS Code Explorer.
 
