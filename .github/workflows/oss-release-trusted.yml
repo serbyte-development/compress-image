@@ -97,9 +97,7 @@ jobs:
       - name: Publish VS Code extension from source
         if: contains(inputs.targets, 'vscode_marketplace') && inputs.vscode_artifact_names == ''
         working-directory: ${{ inputs.vscode_dir }}
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx --yes @vscode/vsce@4.0.0 publish --skip-duplicate
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate
       - name: Download exact VS Code release artifacts
         if: contains(inputs.targets, 'vscode_marketplace') && inputs.vscode_artifact_names != ''
         env:
@@ -115,14 +113,12 @@ jobs:
           done
       - name: Publish exact VS Code release artifacts
         if: contains(inputs.targets, 'vscode_marketplace') && inputs.vscode_artifact_names != ''
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           set -euo pipefail
           destination="$RUNNER_TEMP/oss-release-vscode"
           IFS=',' read -ra names <<< "${{ inputs.vscode_artifact_names }}"
           for name in "${names[@]}"; do
-            npx --yes @vscode/vsce@4.0.0 publish --packagePath "$destination/$name" --skip-duplicate
+            npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "$destination/$name" --skip-duplicate
           done
 
       - name: Install MCP publisher

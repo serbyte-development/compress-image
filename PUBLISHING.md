@@ -28,7 +28,7 @@ The extension has no universal fallback package. Each release ships exactly five
 2. Downloads the exact five VSIX outputs.
 3. Creates the GitHub Release with those VSIX files.
 4. Publishes those same local files to Open VSX, one at a time.
-5. Dispatches the trusted Marketplace workflow, which downloads the same VSIX files from the GitHub Release and publishes them one at a time with the `VSCE_PAT` GitHub Actions secret.
+5. Dispatches the trusted Marketplace workflow, which downloads the same VSIX files from the GitHub Release and publishes them one at a time using GitHub OIDC Trusted Publishing.
 6. Verifies the configured registries after publishing.
 
 No registry should independently rebuild the extension when artifact mode is configured.
@@ -38,10 +38,10 @@ No registry should independently rebuild the extension when artifact mode is con
 ### Visual Studio Marketplace
 
 1. Confirm the publisher ID is `serbytedevelopment`.
-2. Configure the organization-level `VSCE_PAT` GitHub Actions secret for repositories that publish extensions.
+2. In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/serbytedevelopment), create a Trusted Publishing policy for owner `serbyte-development`, repository `compress-image`, and workflow `oss-release-trusted.yml`. Leave Environment blank for the current workflow.
 3. Keep the generated trusted workflow current with `oss-release setup`.
 
-The release workflow uses stable `vsce` with `VSCE_PAT` until Marketplace OIDC publishing is available in production.
+The release workflow uses stable `vsce publish --oidc` with `id-token: write`. It does not require a stored Marketplace PAT. See the [official publishing documentation](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing).
 
 ### Open VSX
 
@@ -87,6 +87,8 @@ node /Users/austinserb/Desktop/agent-workspace/projects/oss-release/dist/cli.js 
 ```
 
 Observe every stage. If any registry or workflow fails, stop and inspect the exact failure rather than blindly retrying or rebuilding different artifacts.
+
+For an existing release whose tagged publishing workflow still uses PAT authentication, keep its tag and VSIX assets unchanged. After migrating the workflow and confirming the Marketplace policy, use the updated workflow on `main` with the existing `release_tag`, version, and exact VSIX asset names, targeting Marketplace only. See the workspace `oss-release` Marketplace recovery reference.
 
 ## Post-release checks
 
