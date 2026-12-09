@@ -217,6 +217,34 @@ test("conversion respects displayed EXIF orientation and strips stale EXIF", asy
   });
 });
 
+test("conversion applies mirrored EXIF orientations through Sharp", async () => {
+  await withTempDir(async (dir) => {
+    const base = await makeSource(dir, "jpeg");
+    for (const orientation of [2, 4, 5, 7]) {
+      const source = path.join(dir, `mirror-${orientation}.jpg`);
+      await sharp(base).withMetadata({ orientation }).jpeg().toFile(source);
+      const original = await readFile(source);
+      const expected = await sharp(source)
+        .autoOrient()
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const result = await processImage(source, tools, "webp", {
+        compressionMode: "lossless",
+      });
+      const actual = await sharp(result.outputPath)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      assert.equal(actual.info.width, expected.info.width);
+      assert.equal(actual.info.height, expected.info.height);
+      assert.deepEqual(actual.data, expected.data);
+      assert.equal((await sharp(result.outputPath).metadata()).exif, undefined);
+      assert.deepEqual(await readFile(source), original);
+    }
+  });
+});
+
 test("conversion allows a larger result and avoids existing filenames", async () => {
   await withTempDir(async (dir) => {
     const source = path.join(dir, "photo.jpg");

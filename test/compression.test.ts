@@ -255,7 +255,7 @@ test("bundles expected native optimizer versions", async () => {
 
 test("recognizes supported extensions case-insensitively", () => {
   assert.equal(getImageFormat("photo.PNG"), "png");
-  assert.equal(getImageFormat("photo.apng"), "png");
+  assert.equal(getImageFormat("photo.apng"), undefined);
   assert.equal(getImageFormat("photo.JPEG"), "jpeg");
   assert.equal(getImageFormat("photo.webp"), "webp");
   assert.equal(getImageFormat("photo.gif"), "gif");
@@ -410,22 +410,23 @@ test("compresses JPEG while preserving decoded pixels and checked metadata/orien
   });
 });
 
-test("optimizes APNG without changing frames, timing, transparency, or loop", async () => {
+test("rejects APNG files with a .png extension before compression", async () => {
   await withTempDir(async (dir) => {
-    const file = path.join(dir, "animation.apng");
+    const file = path.join(dir, "animation.png");
     await makeAnimatedPng(file);
 
-    const before = await snapshotImage(file, "png");
-    const beforeBytes = (await stat(file)).size;
-    const result = await compressImage(file, tools);
-    const after = await snapshotImage(file, "png");
-
-    assert.ok(result.status === "compressed" || result.status === "unchanged");
-    assert.ok((await stat(file)).size <= beforeBytes);
-    assert.ok(snapshotsMatch(before, after));
-    assert.equal(after.pages, 2);
-    assert.deepEqual(after.delay, [100, 200]);
-    assert.equal(after.loop, 0);
+    const before = await readFile(file);
+    await assert.rejects(() => compressImage(file, tools), /Animated PNG/);
+    await assert.rejects(
+      () =>
+        processImage(file, tools, undefined, {
+          compressionMode: "lossy",
+          maxColors: 2,
+        }),
+      /Animated PNG/,
+    );
+    assert.deepEqual(await readFile(file), before);
+    assert.deepEqual(await readdir(dir), ["animation.png"]);
   });
 });
 
@@ -895,33 +896,33 @@ test("resizes static AVIF, strips EXIF/IPTC, preserves ICC/XMP, and keeps source
   });
 });
 
-test("rejects APNG resize without flattening or modifying the animation", async () => {
+test("rejects explicit .apng filenames for all operations", async () => {
   await withTempDir(async (dir) => {
     const file = path.join(dir, "animation.apng");
     await makeAnimatedPng(file);
     const before = await readFile(file);
 
-    await assert.rejects(
-      () => resizeImage(file, 8, tools),
-      /APNG resize is not supported yet/,
-    );
+    for (const target of [undefined, 8, "webp"] as const) {
+      await assert.rejects(
+        () => processImage(file, tools, target),
+        /Unsupported image format: \.apng/,
+      );
+    }
     assert.deepEqual(await readFile(file), before);
   });
 });
 
 test("rejects single-frame APNG before no-upscale handling", async () => {
   await withTempDir(async (dir) => {
-    const file = path.join(dir, "single-frame.apng");
+    const file = path.join(dir, "single-frame.png");
     await makeSingleFrameApng(file);
     const before = await readFile(file);
-    const snapshot = await snapshotImage(file, "png");
-
-    assert.equal(snapshot.isApng, true);
-    assert.equal(snapshot.pages, 1);
-    await assert.rejects(
-      () => resizeImage(file, 32, tools),
-      /APNG resize is not supported yet/,
-    );
+    for (const target of [undefined, 32, "webp"] as const) {
+      await assert.rejects(
+        () => processImage(file, tools, target),
+        /Animated PNG/,
+      );
+    }
     assert.deepEqual(await readFile(file), before);
   });
 });

@@ -15,6 +15,7 @@ Tests should prefer fixed files from this directory for product-level regression
 
 - `jpeg/oriented-exif.jpg` — fixed regression file derived once from the repository-owned VS Code screenshot and stored with EXIF orientation 6 and density metadata. Used to test displayed-width resize and EXIF stripping.
 - `jpeg/gray-profile.jpg` — synthetic sinusoidal grayscale gradient encoded with Sharp and a generated Little CMS D50 gray gamma 1.8 profile. Reproduces a real JPEG resize rejection when the grayscale profile is incompatible with RGB output; no downloaded image data is included.
+- `jpeg/large-lossy-photo.jpg` — optional local-only, byte-identical copy of `pexels-svjae-15489246.jpg` (Pexels photo 15489246, 5925 × 3334, 1,577,682 bytes, SHA-256 `fe6ce1c4e0568d521d9dcc916ca8e2b3b6cb3d09394a39ca77bc9978284ff0e7`). This image exposed the roughly 8 MB lossless WebP conversion regression. Retain the original locally and exclude it from Git and the VSIX because the [Pexels terms](https://www.pexels.com/terms-of-service/) restrict standalone redistribution. Copy the original to this path to run the optional exact-photo regression; the existing redistributable photographic fixture provides continuous CI coverage without downloads.
 
 ## WebP
 
@@ -35,7 +36,7 @@ Tests should prefer fixed files from this directory for product-level regression
 
 ## APNG
 
-- `apng/animated.apng` — fixed two-frame APNG with different frame delays and alpha behavior.
+- `apng/animated.apng` — fixed two-frame APNG used to verify that unsupported animated PNG input is rejected unchanged, including when copied to a `.png` filename.
 
 ## Fixture rules
 

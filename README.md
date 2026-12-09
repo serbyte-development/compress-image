@@ -37,12 +37,14 @@ Open **Settings → Extensions → Compress Image**, or search for `@ext:serbyte
 
 | Setting           | Default       | Behavior                                                                                                                                      |
 | ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Compression Mode  | Lossless      | Choose Lossless or Lossy.                                                                                                                     |
+| Compression Mode  | Auto          | Choose Auto, Lossless or Lossy.                                                                                                               |
 | Quality           | 90            | JPEG, WebP and AVIF encoding quality (1–100).                                                                                                 |
 | Max Colors        | 0 (unlimited) | PNG and GIF palette limit (2–256, including transparency). The encoder may use fewer colors. GIF always has a maximum of 256 palette entries. |
 | Preserve Original | On            | Keep the original sibling after Compress or Resize. Conversion always preserves its source.                                                   |
 
-Quality and Max Colors only apply in Lossy mode. Lossless retains the default encoding behavior, including the inherent quality changes of resizing and conversion to JPEG or GIF. Lossy compression preserves displayed dimensions; animated PNG compression remains lossless. Compress and Resize retain the file-size safeguard in both modes.
+Auto uses high-quality lossy encoding for already-lossy JPEG and WebP sources when converting or resizing, and when recompressing lossy WebP. JPEG compression continues to use coefficient-level optimization. Lossless sources retain their decoded quality where the destination supports it. AVIF losslessness cannot be reliably detected, so Auto conservatively preserves its quality. Choose Lossy to re-encode it at a selected quality.
+
+Quality and Max Colors only apply in Lossy mode. Explicit Lossless preserves quality wherever the format permits, subject to the inherent encoding limitations of JPEG/GIF and resizing. Compress and Resize retain the file-size safeguard in all modes. Lossy re-encoding may reduce quality further each time it is applied.
 
 ![Compress Image result notification](images/compress-image-snackbar-item.png)
 
@@ -51,13 +53,12 @@ Quality and Max Colors only apply in Lossy mode. Lossless retains the default en
 | Format     | Compress      | Resize                   | Convert       |
 | ---------- | ------------- | ------------------------ | ------------- |
 | PNG        | Yes           | Yes                      | Yes           |
-| APNG       | Yes           | No                       | No            |
 | JPEG / JPG | Yes           | Yes                      | Yes           |
 | WebP       | Static images | Static images            | Static images |
 | GIF        | Yes           | Yes, including animation | Static images |
 | AVIF       | Static images | Static images            | Static images |
 
-Animated WebP, APNG resizing, AVIF image sequences, and multi-image AVIF files are not supported. HEIC, TIFF, BMP, SVG, and other formats are also currently unsupported.
+Animated PNG (APNG), animated WebP, AVIF image sequences, and multi-image AVIF files are unsupported and left unchanged. HEIC, TIFF, BMP, SVG, and other formats are also currently unsupported.
 
 ## Platforms
 

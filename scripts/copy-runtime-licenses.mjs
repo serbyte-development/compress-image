@@ -7,10 +7,7 @@ const destination = path.join(repoRoot, "vendor", "licenses");
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
 
-const licenses = [
-  ["sharp", "LICENSE", "sharp-LICENSE"],
-  ["@upng/upng-js", "LICENSE", "upng-LICENSE"],
-];
+const licenses = [["sharp", "LICENSE", "sharp-LICENSE"]];
 
 for (const [packageName, sourceName, destinationName] of licenses) {
   await copyFile(

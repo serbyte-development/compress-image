@@ -13,8 +13,7 @@ import {
   stat,
 } from "node:fs/promises";
 import path from "node:path";
-import sharp, { type Metadata, type Sharp } from "sharp";
-import UPNG from "@upng/upng-js";
+import sharp, { type Metadata } from "sharp";
 
 // This extension intentionally replaces image files in place. Disable libvips'
 // operation cache so later reads of the same path cannot observe stale pixels
@@ -25,7 +24,6 @@ const execFileAsync = promisify(execFile);
 
 export const SUPPORTED_EXTENSIONS = new Set([
   ".png",
-  ".apng",
   ".jpg",
   ".jpeg",
   ".webp",
@@ -38,14 +36,14 @@ export type ImageFormat = (typeof IMAGE_FORMATS)[number];
 export type ImageTarget = number | ImageFormat;
 
 export interface ImageSettings {
-  compressionMode: "lossless" | "lossy";
+  compressionMode: "auto" | "lossless" | "lossy";
   quality: number;
   maxColors: number;
   preserveOriginal: boolean;
 }
 
 export const DEFAULT_IMAGE_SETTINGS: Readonly<ImageSettings> = {
-  compressionMode: "lossless",
+  compressionMode: "auto",
   quality: 90,
   maxColors: 0,
   preserveOriginal: true,
@@ -57,7 +55,10 @@ export function normalizeImageSettings(
   const { quality, maxColors } = settings;
   return {
     compressionMode:
-      settings.compressionMode === "lossy" ? "lossy" : "lossless",
+      settings.compressionMode === "lossy" ||
+      settings.compressionMode === "lossless"
+        ? settings.compressionMode
+        : "auto",
     quality:
       typeof quality === "number" &&
       Number.isInteger(quality) &&
@@ -130,45 +131,43 @@ interface ImageSnapshot {
   format: string;
   width: number;
   height: number;
-  isApng: boolean;
   pages: number;
   pageHeight: number | null;
   loop: number | null;
   delay: readonly number[];
   orientation: number | null;
-  density: number | null;
   hasAlpha: boolean;
   pixelHash: string;
-  metadataHashes: Record<string, string | null>;
+  iccHash: string | null;
+}
+
+interface ImageInfo {
+  format: ImageFormat;
+  metadata: Metadata;
+  lossy: boolean;
+}
+
+interface EncodingPlan {
+  format: ImageFormat;
+  targetWidth: number | undefined;
+  converting: boolean;
+  transform: boolean;
+  nativeOptimizer: "png" | "jpeg" | undefined;
+  qualities: readonly (number | null)[];
+  maxColors: number;
 }
 
 export class UnsupportedImageError extends Error {}
 export class UnsafeOptimizationError extends Error {}
 
-function orientationSwapsDimensions(orientation: number | null): boolean {
-  return orientation !== null && orientation >= 5 && orientation <= 8;
-}
-
-function displayDimensions(snapshot: ImageSnapshot): {
+function displayDimensions({ metadata }: ImageInfo): {
   width: number;
   height: number;
 } {
-  const frameHeight =
-    snapshot.pages > 1 && snapshot.pageHeight
-      ? snapshot.pageHeight
-      : snapshot.height;
-
-  return orientationSwapsDimensions(snapshot.orientation)
-    ? { width: frameHeight, height: snapshot.width }
-    : { width: snapshot.width, height: frameHeight };
-}
-
-function sha256(data: Buffer | string): string {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-function metadataBufferHash(value: Buffer | undefined): string | null {
-  return value ? sha256(value) : null;
+  return {
+    width: metadata.autoOrient.width,
+    height: metadata.pageHeight ?? metadata.autoOrient.height,
+  };
 }
 
 function avifBitdepth(metadata: Metadata): 8 | 10 | 12 {
@@ -216,10 +215,32 @@ function webpEncoding(
   return encoding;
 }
 
+// Sharp can read an APNG's first frame as a static PNG. Inspect chunk headers
+// without inflating pixels, including for single-frame APNG containers.
+function pngIsAnimated(source: Buffer): boolean {
+  if (
+    source.length < 8 ||
+    !source
+      .subarray(0, 8)
+      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  )
+    return false;
+  for (let offset = 8; offset + 12 <= source.length;) {
+    const size = source.readUInt32BE(offset);
+    const type = source.toString("ascii", offset + 4, offset + 8);
+    const end = offset + 12 + size;
+    if (end > source.length)
+      throw new UnsafeOptimizationError("Malformed PNG container");
+    if (type === "acTL") return true;
+    if (type === "IEND") return false;
+    offset = end;
+  }
+  return false;
+}
+
 function formatForExtension(extension: string): ImageFormat | undefined {
   switch (extension.toLowerCase()) {
     case ".png":
-    case ".apng":
       return "png";
     case ".jpg":
     case ".jpeg":
@@ -239,114 +260,43 @@ export function getImageFormat(filePath: string): ImageFormat | undefined {
   return formatForExtension(path.extname(filePath));
 }
 
-function metadataIdentity(
-  metadata: Metadata,
-): Omit<ImageSnapshot, "pixelHash"> {
-  return {
-    format: metadata.format ?? "unknown",
-    width: metadata.width ?? 0,
-    height: metadata.height ?? 0,
-    isApng: false,
-    pages: metadata.pages ?? 1,
-    pageHeight: metadata.pageHeight ?? null,
-    loop: metadata.loop ?? null,
-    delay: metadata.delay ?? [],
-    orientation: metadata.orientation ?? null,
-    density: metadata.density ?? null,
-    hasAlpha: metadata.hasAlpha ?? false,
-    metadataHashes: {
-      icc: metadataBufferHash(metadata.icc),
-      exif: metadataBufferHash(metadata.exif),
-      iptc: metadataBufferHash(metadata.iptc),
-      xmp: metadataBufferHash(metadata.xmp),
-    },
-  };
-}
-
-async function snapshotPngPixels(filePath: string): Promise<{
-  pixelHash: string;
-  isApng: boolean;
-  pages: number;
-  pageHeight: number;
-  loop: number | null;
-  delay: readonly number[];
-  controlsHash: string | null;
-}> {
-  const source = await readFile(filePath);
-  const arrayBuffer = source.buffer.slice(
-    source.byteOffset,
-    source.byteOffset + source.byteLength,
-  );
-  const decoded = UPNG.decode(arrayBuffer);
-  const frames = UPNG.toRGBA8(decoded);
-  const pixels = Buffer.concat(frames.map((frame) => Buffer.from(frame)));
-  const frameControls = decoded.frames.map((frame) => ({
-    rect: frame.rect,
-    delay: frame.delay,
-    dispose: frame.dispose,
-    blend: frame.blend,
-  }));
-
-  return {
-    pixelHash: sha256(
-      Buffer.concat([
-        Buffer.from(`${decoded.width}x${decoded.height}x${frames.length}:`),
-        pixels,
-      ]),
-    ),
-    isApng: decoded.tabs.acTL !== undefined,
-    pages: frames.length,
-    pageHeight: decoded.height,
-    loop: decoded.tabs.acTL?.num_plays ?? null,
-    delay:
-      decoded.frames.length > 0
-        ? decoded.frames.map((frame) => frame.delay)
-        : [],
-    controlsHash:
-      decoded.frames.length > 0 ? sha256(JSON.stringify(frameControls)) : null,
-  };
-}
-
 async function renderHash(
   filePath: string,
-  format: ImageFormat,
+  { format, metadata }: ImageInfo,
 ): Promise<string> {
-  const { data, info } = await sharp(filePath, {
-    animated: format === "gif" || format === "png",
-  })
+  const pipeline = sharp(filePath, {
+    animated: format === "gif",
+  });
+  // Keep all 16-bit PNG sample values in the lossless comparison.
+  const highPrecision = format === "png" && metadata.depth === "ushort";
+  if (highPrecision) pipeline.toColourspace("rgb16");
+  const { data, info } = await pipeline
     .ensureAlpha()
-    .raw()
+    .raw({ depth: highPrecision ? "ushort" : "uchar" })
     .toBuffer({ resolveWithObject: true });
 
-  return sha256(
-    Buffer.concat([
-      Buffer.from(`${info.width}x${info.height}x${info.channels}:`),
-      data,
-    ]),
-  );
+  return createHash("sha256")
+    .update(`${info.width}x${info.height}x${info.channels}:`)
+    .update(data)
+    .digest("hex");
 }
 
-export async function snapshotImage(
+async function inspectImage(
   filePath: string,
-  expectedFormat?: ImageFormat,
-): Promise<ImageSnapshot> {
-  const format = expectedFormat ?? getImageFormat(filePath);
-  if (!format) {
-    throw new UnsupportedImageError(
-      `Unsupported image format: ${path.extname(filePath) || "unknown"}`,
-    );
-  }
-
-  if (
-    format === "webp" &&
-    webpEncoding(await readFile(filePath)) === "animated"
-  ) {
+  format: ImageFormat,
+): Promise<ImageInfo> {
+  const encoding =
+    format === "webp" ? webpEncoding(await readFile(filePath)) : undefined;
+  if (encoding === "animated") {
     throw new UnsupportedImageError("Animated WebP is not supported yet");
+  }
+  if (format === "png" && pngIsAnimated(await readFile(filePath))) {
+    throw new UnsupportedImageError("Animated PNG (APNG) is not supported");
   }
   let metadata: Metadata;
   try {
     metadata = await sharp(filePath, {
-      animated: format === "gif" || format === "png",
+      animated: format === "gif",
     }).metadata();
   } catch (error) {
     if (format === "avif") {
@@ -375,29 +325,50 @@ export async function snapshotImage(
   if (format === "avif" && (metadata.pages ?? 1) > 1) {
     throw new UnsupportedImageError("Multi-image AVIF is not supported");
   }
-  const identity = metadataIdentity(metadata);
-  if (!identity.width || !identity.height) {
+  if (!metadata.width || !metadata.height) {
     throw new UnsafeOptimizationError("Could not determine image dimensions");
   }
-
-  const pngSnapshot =
-    format === "png" ? await snapshotPngPixels(filePath) : undefined;
-  const pixelHash =
-    pngSnapshot?.pixelHash ?? (await renderHash(filePath, format));
-
   return {
-    ...identity,
-    isApng: pngSnapshot?.isApng ?? false,
-    pages: pngSnapshot?.pages ?? identity.pages,
-    pageHeight: pngSnapshot?.pageHeight ?? identity.pageHeight,
-    loop: pngSnapshot?.loop ?? identity.loop,
-    delay: pngSnapshot?.delay ?? identity.delay,
-    metadataHashes: {
-      ...identity.metadataHashes,
-      apngControls: pngSnapshot?.controlsHash ?? null,
-    },
-    pixelHash,
+    format,
+    metadata,
+    // AVIF losslessness is not exposed by Sharp. Preserve its quality in Auto.
+    lossy: format === "jpeg" || encoding === "lossy",
   };
+}
+
+async function exactSnapshot(
+  filePath: string,
+  source: ImageInfo,
+): Promise<ImageSnapshot> {
+  const { metadata } = source;
+  return {
+    format: metadata.format,
+    width: metadata.width,
+    height: metadata.height,
+    pages: metadata.pages ?? 1,
+    pageHeight: metadata.pageHeight ?? null,
+    loop: metadata.loop ?? null,
+    delay: metadata.delay ?? [],
+    orientation: metadata.orientation ?? null,
+    hasAlpha: metadata.hasAlpha ?? false,
+    iccHash: metadata.icc
+      ? createHash("sha256").update(metadata.icc).digest("hex")
+      : null,
+    pixelHash: await renderHash(filePath, source),
+  };
+}
+
+export async function snapshotImage(
+  filePath: string,
+  expectedFormat?: ImageFormat,
+): Promise<ImageSnapshot> {
+  const format = expectedFormat ?? getImageFormat(filePath);
+  if (!format) {
+    throw new UnsupportedImageError(
+      `Unsupported image format: ${path.extname(filePath) || "unknown"}`,
+    );
+  }
+  return exactSnapshot(filePath, await inspectImage(filePath, format));
 }
 
 export function snapshotsMatch(
@@ -440,15 +411,8 @@ async function optimizePng(
   input: string,
   tempDir: string,
   oxipng: string,
+  isInterlaced: boolean,
 ): Promise<string[]> {
-  const source = await readFile(input);
-  const isInterlaced =
-    source.length > 28 &&
-    source
-      .subarray(0, 8)
-      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-    source.subarray(12, 16).toString("ascii") === "IHDR" &&
-    source[28] === 1;
   const candidates: Array<{ output: string; args: string[] }> = [
     {
       output: path.join(tempDir, "png-o1-keep.png"),
@@ -490,85 +454,16 @@ async function optimizeJpeg(
   return (await candidateExists(output)) ? [output] : [];
 }
 
-async function metadataPreservingSharp(
-  input: string,
-  animated = false,
-): Promise<{ metadata: Metadata; pipeline: Sharp }> {
-  const metadata = await sharp(input, { animated }).metadata();
-  let pipeline = sharp(input, { animated });
-  if (metadata.icc) pipeline = pipeline.keepIccProfile();
-  if (metadata.exif) pipeline = pipeline.keepExif();
-  if (metadata.xmp) pipeline = pipeline.keepXmp();
-  return { metadata, pipeline };
-}
-
-async function optimizeWebp(input: string, tempDir: string): Promise<string[]> {
-  const output = path.join(tempDir, "webp-lossless.webp");
-  const { pipeline } = await metadataPreservingSharp(input);
-  await pipeline
-    .webp({ lossless: true, effort: 6, exact: true })
-    .toFile(output);
-  return [output];
-}
-
-async function optimizeGif(input: string, tempDir: string): Promise<string[]> {
-  const output = path.join(tempDir, "gif-sharp.gif");
-  const { metadata, pipeline } = await metadataPreservingSharp(input, true);
-  await pipeline
-    .gif({
-      effort: 7,
-      reuse: true,
-      dither: 1,
-      interFrameMaxError: 0,
-      interPaletteMaxError: 0,
-      keepDuplicateFrames: true,
-      loop: metadata.loop,
-      delay: metadata.delay,
-    })
-    .toFile(output);
-  return [output];
-}
-
-async function optimizeAvif(input: string, tempDir: string): Promise<string[]> {
-  const output = path.join(tempDir, "avif-lossless.avif");
-  const { metadata, pipeline } = await metadataPreservingSharp(input);
-
-  await pipeline
-    .avif({ lossless: true, effort: 4, bitdepth: avifBitdepth(metadata) })
-    .toFile(output);
-  return [output];
-}
-
-async function buildCandidates(
-  input: string,
-  format: ImageFormat,
-  tempDir: string,
-  tools: ToolPaths,
-): Promise<string[]> {
-  switch (format) {
-    case "png":
-      return optimizePng(input, tempDir, tools.oxipng);
-    case "jpeg":
-      return optimizeJpeg(input, tempDir, tools.jpegtran);
-    case "webp":
-      return optimizeWebp(input, tempDir);
-    case "gif":
-      return optimizeGif(input, tempDir);
-    case "avif":
-      return optimizeAvif(input, tempDir);
-  }
-}
-
-async function transformValidationFailures(
+async function validateTransform(
   input: string,
   output: string,
-  before: ImageSnapshot,
-  after: ImageSnapshot,
-  targetWidth: number,
-  checkPaletteAlpha: boolean,
-): Promise<string[]> {
+  before: ImageInfo,
+  after: ImageInfo,
+  plan: EncodingPlan,
+): Promise<void> {
   const beforeDimensions = displayDimensions(before);
   const afterDimensions = displayDimensions(after);
+  const targetWidth = plan.targetWidth ?? beforeDimensions.width;
   const expectedHeight = Math.max(
     1,
     Math.round(
@@ -577,35 +472,48 @@ async function transformValidationFailures(
   );
   const failures: string[] = [];
 
-  if (before.format !== after.format) failures.push("format");
+  if (after.format !== plan.format) failures.push("format");
   if (afterDimensions.width !== targetWidth) failures.push("width");
   if (afterDimensions.height !== expectedHeight) failures.push("aspect ratio");
-  if (before.pages !== after.pages) failures.push("frame count");
-  if (before.loop !== after.loop) failures.push("loop");
-  if (JSON.stringify(before.delay) !== JSON.stringify(after.delay)) {
-    failures.push("frame timing");
+  const source = before.metadata;
+  const encoded = after.metadata;
+  if ((encoded.pages ?? 1) !== (plan.converting ? 1 : (source.pages ?? 1)))
+    failures.push("frame count");
+  if (!plan.converting) {
+    if ((source.loop ?? null) !== (encoded.loop ?? null)) failures.push("loop");
+    if (
+      JSON.stringify(source.delay ?? []) !== JSON.stringify(encoded.delay ?? [])
+    )
+      failures.push("frame timing");
   }
   // Palette encoders may remove an unused opaque alpha channel. Compare
   // actual transparency when the channel changes or colors are reduced.
-  if (
-    before.hasAlpha !== after.hasAlpha ||
-    (checkPaletteAlpha && before.hasAlpha)
+  if (plan.converting && plan.format === "jpeg") {
+    if (encoded.hasAlpha) failures.push("alpha");
+  } else if (
+    !(plan.converting && plan.format === "gif") &&
+    (!!source.hasAlpha !== !!encoded.hasAlpha ||
+      (plan.maxColors > 0 && source.hasAlpha))
   ) {
     const [beforeOpaque, afterOpaque] = await Promise.all([
-      before.hasAlpha
-        ? sharp(input, { animated: before.pages > 1 })
+      source.hasAlpha
+        ? sharp(input, { animated: (source.pages ?? 1) > 1 })
             .stats()
             .then((stats) => stats.isOpaque)
         : true,
-      after.hasAlpha
-        ? sharp(output, { animated: after.pages > 1 })
+      encoded.hasAlpha
+        ? sharp(output, { animated: (encoded.pages ?? 1) > 1 })
             .stats()
             .then((stats) => stats.isOpaque)
         : true,
     ]);
     if (beforeOpaque !== afterOpaque) failures.push("alpha");
   }
-  return failures;
+  if (failures.length > 0) {
+    throw new UnsafeOptimizationError(
+      `Encoded output failed validation: ${failures.join(", ")}`,
+    );
+  }
 }
 
 // Ignore hidden RGB and weigh visible pixels by opacity. A predominantly
@@ -632,52 +540,21 @@ async function conversionBackground(input: string): Promise<string> {
   return visible > 0 && white / visible >= 0.85 ? "#000000" : "#ffffff";
 }
 
-async function conversionValidationFailures(
-  input: string,
-  before: ImageSnapshot,
-  after: ImageSnapshot,
-  targetFormat: ImageFormat,
-): Promise<string[]> {
-  const original = displayDimensions(before);
-  const converted = displayDimensions(after);
-  const failures: string[] = [];
-  if (
-    original.width !== converted.width ||
-    original.height !== converted.height
-  ) {
-    failures.push("dimensions");
-  }
-  if (after.pages !== 1 || after.isApng) failures.push("frame count");
-  if (targetFormat === "jpeg" && after.hasAlpha) failures.push("alpha");
-  if (
-    targetFormat !== "jpeg" &&
-    targetFormat !== "gif" &&
-    before.hasAlpha &&
-    !after.hasAlpha &&
-    !(await sharp(input).stats()).isOpaque
-  ) {
-    failures.push("transparency");
-  }
-  return failures;
-}
-
 async function createEncodedImage(
   input: string,
   output: string,
-  format: ImageFormat,
-  originalSnapshot: ImageSnapshot,
-  targetWidth: number | undefined,
+  source: ImageInfo,
+  plan: EncodingPlan,
   quality: number | null,
-  converting: boolean,
-  maxColors: number,
-  normalizeIcc = converting,
-): Promise<void> {
+): Promise<ImageInfo> {
+  const { format, targetWidth, converting, transform, maxColors } = plan;
+  const metadata = source.metadata;
   let pipeline = sharp(input, {
-    animated: !converting && (format === "gif" || format === "png"),
+    animated: !converting && source.format === "gif",
   });
 
   // Bake EXIF orientation into static-image pixels before transformation.
-  if (converting || format !== "gif") {
+  if (transform && (converting || format !== "gif")) {
     pipeline = pipeline.autoOrient();
   }
 
@@ -690,16 +567,17 @@ async function createEncodedImage(
     });
   }
 
-  if (converting && originalSnapshot.hasAlpha) {
+  if (converting && metadata.hasAlpha) {
     // GIF uses binary alpha. If every visible pixel is below its alpha
     // threshold, flatten instead of producing an entirely invisible image.
     const maxAlpha =
       format === "gif"
         ? ((await sharp(input).stats()).channels.at(-1)?.max ?? 0)
         : 0;
+    const alphaThreshold = metadata.depth === "ushort" ? 32768 : 128;
     if (
       format === "jpeg" ||
-      (format === "gif" && maxAlpha > 0 && maxAlpha < 128)
+      (format === "gif" && maxAlpha > 0 && maxAlpha < alphaThreshold)
     ) {
       pipeline = pipeline.flatten({
         background: await conversionBackground(input),
@@ -707,17 +585,21 @@ async function createEncodedImage(
     }
   }
 
-  if (originalSnapshot.metadataHashes.icc !== null) {
-    pipeline = normalizeIcc
+  if (metadata.icc) {
+    pipeline = transform
       ? pipeline.withIccProfile("srgb")
       : pipeline.keepIccProfile();
   }
-  if (originalSnapshot.metadataHashes.xmp !== null) {
-    pipeline = pipeline.keepXmp();
-  }
+  if (!transform && metadata.exif) pipeline = pipeline.keepExif();
+  if (metadata.xmp) pipeline = pipeline.keepXmp();
 
   switch (format) {
     case "png":
+      // Sharp's default PNG output is 8-bit. Preserve high-bit input when
+      // the destination is PNG and palette quantization was not requested.
+      if (metadata.depth === "ushort" && maxColors === 0) {
+        pipeline = pipeline.pipelineColourspace("rgb16").toColourspace("rgb16");
+      }
       pipeline = pipeline.png({
         compressionLevel: 0,
         palette: maxColors > 0,
@@ -737,27 +619,27 @@ async function createEncodedImage(
         lossless: quality === null,
         ...(quality === null ? {} : { quality }),
         alphaQuality: 100,
-        effort: 6,
+        effort: quality === null ? 6 : 4,
         exact: true,
       });
       break;
     case "gif":
       pipeline = pipeline.gif({
-        effort: 10,
-        colours: maxColors || 256,
-        ...(maxColors > 0 ? { reuse: false } : {}),
+        effort: transform ? 10 : 7,
+        ...(transform
+          ? {
+              colours: maxColors || 256,
+              ...(maxColors > 0 ? { reuse: false } : {}),
+            }
+          : { reuse: true, interPaletteMaxError: 0 }),
         dither: 1,
         interFrameMaxError: 0,
         keepDuplicateFrames: true,
-        loop: originalSnapshot.loop ?? undefined,
-        delay:
-          originalSnapshot.delay.length > 0
-            ? [...originalSnapshot.delay]
-            : undefined,
+        loop: metadata.loop,
+        delay: metadata.delay?.length ? [...metadata.delay] : undefined,
       });
       break;
     case "avif":
-      const metadata = await sharp(input).metadata();
       pipeline = pipeline.avif({
         lossless: quality === null,
         ...(quality === null ? {} : { quality }),
@@ -768,61 +650,73 @@ async function createEncodedImage(
   }
 
   await pipeline.toFile(output);
-
-  // An encoder can drop an incompatible source profile, such as grayscale
-  // ICC when writing an RGB JPEG. Retry with a color-managed sRGB conversion
-  // from the original pixels instead of rejecting a valid resize.
-  if (
-    !normalizeIcc &&
-    originalSnapshot.metadataHashes.icc !== null &&
-    metadataBufferHash((await sharp(output).metadata()).icc) !==
-      originalSnapshot.metadataHashes.icc
-  ) {
-    await createEncodedImage(
-      input,
-      output,
-      format,
-      originalSnapshot,
-      targetWidth,
-      quality,
-      converting,
-      maxColors,
-      true,
-    );
-  }
+  return inspectImage(output, format);
 }
 
-async function resizeQualities(
-  input: string,
-  format: ImageFormat,
-): Promise<readonly (number | null)[]> {
-  // Prefer the highest quality that fits the source file's byte budget.
-  // Always encode from the original, never from an earlier lossy attempt.
-  const fallback = [90, 85, 80];
-  if (format === "jpeg") return [95, ...fallback];
-  if (format === "webp") {
-    return webpEncoding(await readFile(input)) === "lossy"
-      ? fallback
-      : [null, ...fallback];
+function planEncoding(
+  source: ImageInfo,
+  target: ImageTarget | undefined,
+  preferences: ImageSettings,
+): EncodingPlan {
+  const converting = typeof target === "string";
+  const targetWidth = typeof target === "number" ? target : undefined;
+  const format = converting ? target : source.format;
+  const nativeOptimizer =
+    format === "png" || format === "jpeg" ? format : undefined;
+  const lossy = preferences.compressionMode === "lossy";
+  const autoLossy = preferences.compressionMode === "auto" && source.lossy;
+  // Round down to a supported palette capacity.
+  const maxColors =
+    lossy && preferences.maxColors > 0 && (format === "png" || format === "gif")
+      ? 2 ** Math.floor(Math.log2(preferences.maxColors))
+      : 0;
+  const usesQuality =
+    format === "jpeg" || format === "webp" || format === "avif";
+  // Auto JPEG compression retains its efficient coefficient-level optimizer.
+  const transform =
+    target !== undefined ||
+    (lossy && (usesQuality || maxColors > 0)) ||
+    (autoLossy && source.format === "webp");
+  let qualities: readonly (number | null)[] = [null];
+  if (transform && usesQuality) {
+    if (lossy) qualities = [preferences.quality];
+    else if (autoLossy)
+      qualities =
+        targetWidth === undefined
+          ? [85]
+          : format === "jpeg"
+            ? [95, 90, 85, 80]
+            : [90, 85, 80];
   }
-  // Sharp does not expose AVIF lossless/lossy identity; prefer lossless first.
-  if (format === "avif") return [null, ...fallback];
-  return [null];
+  return {
+    format,
+    converting,
+    targetWidth,
+    transform,
+    nativeOptimizer,
+    qualities,
+    maxColors,
+  };
 }
 
 async function chooseSmallestValidCandidate(
   candidates: readonly string[],
-  format: ImageFormat,
-  originalSnapshot: ImageSnapshot,
+  originalPath: string,
+  originalInfo: ImageInfo,
   originalBytes: number,
 ): Promise<{ path: string; bytes: number } | undefined> {
   let best: { path: string; bytes: number } | undefined;
+  let originalSnapshot: ImageSnapshot | undefined;
 
   for (const candidate of candidates) {
     const candidateStat = await stat(candidate);
     if (candidateStat.size >= originalBytes) continue;
 
-    const candidateSnapshot = await snapshotImage(candidate, format);
+    originalSnapshot ??= await exactSnapshot(originalPath, originalInfo);
+    const candidateSnapshot = await snapshotImage(
+      candidate,
+      originalInfo.format,
+    );
     if (!snapshotsMatch(originalSnapshot, candidateSnapshot)) continue;
 
     if (!best || candidateStat.size < best.bytes) {
@@ -959,7 +853,7 @@ export async function processImage(
     throw new UnsupportedImageError("Selected resource is not a file");
   }
 
-  const originalSnapshot = await snapshotImage(input, format);
+  const source = await inspectImage(input, format);
 
   if (targetFormat !== undefined) {
     if (!IMAGE_FORMATS.includes(targetFormat)) {
@@ -967,7 +861,7 @@ export async function processImage(
         `Unsupported target format: ${targetFormat}`,
       );
     }
-    if (originalSnapshot.isApng || originalSnapshot.pages > 1) {
+    if ((source.metadata.pages ?? 1) > 1) {
       throw new UnsupportedImageError(
         "Animated image conversion is not supported; the original was preserved",
       );
@@ -979,17 +873,7 @@ export async function processImage(
     }
   }
 
-  if (
-    targetWidth !== undefined &&
-    format === "png" &&
-    originalSnapshot.isApng
-  ) {
-    throw new UnsupportedImageError(
-      "APNG resize is not supported yet; Compress remains available",
-    );
-  }
-
-  const originalDimensions = displayDimensions(originalSnapshot);
+  const originalDimensions = displayDimensions(source);
   const original = { format, originalBytes: originalStat.size };
   const dimensions = {
     originalWidth: originalDimensions.width,
@@ -1005,103 +889,73 @@ export async function processImage(
     };
   }
 
+  const plan = planEncoding(source, target, preferences);
   const tempDir = await mkdtemp(
     path.join(path.dirname(input), ".compress-image-"),
   );
 
   try {
-    const outputFormat = targetFormat ?? format;
-    const lossy = preferences.compressionMode === "lossy";
-    // Sharp's palette encoders use power-of-two capacities. Round down to
-    // guarantee the configured ceiling, including for non-power-of-two values.
-    const maxColors =
-      lossy &&
-      preferences.maxColors > 0 &&
-      (outputFormat === "png" || outputFormat === "gif")
-        ? 2 ** Math.floor(Math.log2(preferences.maxColors))
-        : 0;
-    const usesQuality =
-      outputFormat === "jpeg" ||
-      outputFormat === "webp" ||
-      outputFormat === "avif";
-    const lossyCompress =
-      target === undefined &&
-      lossy &&
-      !originalSnapshot.isApng &&
-      (usesQuality ||
-        (maxColors > 0 && (format === "png" || format === "gif")));
-    const needsEncoding = target !== undefined || lossyCompress;
-    const qualities =
-      lossy && usesQuality
-        ? [preferences.quality]
-        : targetWidth === undefined
-          ? [null]
-          : await resizeQualities(input, format);
-    // Sharp's WebP, GIF and AVIF encoders already optimize transformed output.
-    const needsOptimizer =
-      !needsEncoding || outputFormat === "png" || outputFormat === "jpeg";
     // Explicit conversion may grow; in-place operations may never grow.
     const maxBytes =
       targetFormat !== undefined
         ? Infinity
         : originalStat.size - (targetWidth === undefined ? 1 : 0);
-    for (const quality of qualities) {
+    for (const quality of plan.qualities) {
       let workingPath = input;
       let workingBytes = originalStat.size;
-      let workingSnapshot = originalSnapshot;
+      let workingInfo = source;
       const attemptDir = await mkdtemp(path.join(tempDir, "attempt-"));
 
-      if (needsEncoding) {
+      if (plan.transform || !plan.nativeOptimizer) {
         workingPath = path.join(
           attemptDir,
-          `encoded.${outputFormat === "jpeg" ? "jpg" : outputFormat}`,
+          `encoded.${plan.format === "jpeg" ? "jpg" : plan.format}`,
         );
-        await createEncodedImage(
+        workingInfo = await createEncodedImage(
           input,
           workingPath,
-          outputFormat,
-          originalSnapshot,
-          targetWidth,
+          source,
+          plan,
           quality,
-          targetFormat !== undefined,
-          maxColors,
         );
         workingBytes = (await stat(workingPath)).size;
 
-        if (!needsOptimizer && workingBytes > maxBytes) {
+        if (!plan.nativeOptimizer && workingBytes > maxBytes) {
           await rm(attemptDir, { recursive: true, force: true });
           continue;
         }
 
-        workingSnapshot = await snapshotImage(workingPath, outputFormat);
-        const failures =
-          targetFormat === undefined
-            ? await transformValidationFailures(
-                input,
-                workingPath,
-                originalSnapshot,
-                workingSnapshot,
-                targetWidth ?? originalDimensions.width,
-                maxColors > 0,
-              )
-            : await conversionValidationFailures(
-                input,
-                originalSnapshot,
-                workingSnapshot,
-                outputFormat,
-              );
-        if (failures.length > 0) {
-          throw new UnsafeOptimizationError(
-            `Encoded output failed validation: ${failures.join(", ")}`,
+        if (plan.transform) {
+          await validateTransform(
+            input,
+            workingPath,
+            source,
+            workingInfo,
+            plan,
           );
+        } else if (
+          !snapshotsMatch(
+            await exactSnapshot(input, source),
+            await exactSnapshot(workingPath, workingInfo),
+          )
+        ) {
+          await rm(attemptDir, { recursive: true, force: true });
+          continue;
         }
       }
 
-      const optimized = needsOptimizer
+      const optimized = plan.nativeOptimizer
         ? await chooseSmallestValidCandidate(
-            await buildCandidates(workingPath, outputFormat, attemptDir, tools),
-            outputFormat,
-            workingSnapshot,
+            plan.nativeOptimizer === "png"
+              ? await optimizePng(
+                  workingPath,
+                  attemptDir,
+                  tools.oxipng,
+                  workingInfo.metadata.isProgressive,
+                )
+              : await optimizeJpeg(workingPath, attemptDir, tools.jpegtran),
+            workingPath,
+            workingInfo,
             workingBytes,
           )
         : undefined;
@@ -1144,7 +998,7 @@ export async function processImage(
         };
       }
 
-      const resizedDimensions = displayDimensions(workingSnapshot);
+      const resizedDimensions = displayDimensions(workingInfo);
       return {
         status: "resized",
         ...original,

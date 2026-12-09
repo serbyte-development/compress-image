@@ -5,3 +5,6 @@ vendor/
 .DS_Store
 .env*
 .secrets/
+
+# Original third-party photograph, retained for local regression testing.
+/test/fixtures/jpeg/large-lossy-photo.jpg

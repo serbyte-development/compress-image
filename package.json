@@ -72,15 +72,17 @@
         "compressImage.compressionMode": {
           "type": "string",
           "enum": [
+            "auto",
             "lossless",
             "lossy"
           ],
           "enumDescriptions": [
+            "Match the source encoding where it can be determined. Use high-quality lossy encoding for lossy sources and preserve lossless sources.",
             "Preserve image quality during compression.",
             "Allow quality reduction and palette quantization."
           ],
-          "default": "lossless",
-          "description": "Compression mode. Lossless ignores Quality and Max Colors. Resize and conversion still encode as required by the target format.",
+          "default": "auto",
+          "description": "Compression mode. Auto follows the source encoding when known. Lossless and Auto ignore Quality and Max Colors. Resize and conversion still encode as required by the target format.",
           "scope": "resource",
           "order": 1
         },
@@ -101,7 +103,7 @@
             "const": 1
           },
           "default": 0,
-          "description": "Maximum palette colors for PNG and GIF (2–256). Use 0 for no additional limit. Only applies when Compression Mode is Lossy. Animated PNG remains lossless.",
+          "description": "Maximum palette colors for PNG and GIF (2–256). Use 0 for no additional limit. Only applies when Compression Mode is Lossy.",
           "scope": "resource",
           "order": 3
         },
@@ -179,7 +181,7 @@
       "explorer/context": [
         {
           "submenu": "compressImage.menu",
-          "when": "resourceScheme == file && resourceExtname =~ /\\.(png|apng|jpe?g|webp|gif|avif)$/i",
+          "when": "resourceScheme == file && !explorerResourceIsFolder && resourceExtname =~ /\\.(png|jpe?g|webp|gif|avif)$/i",
           "group": "7_modification"
         }
       ],
@@ -219,22 +221,22 @@
         },
         {
           "command": "compressImage.convertJPEG",
-          "when": "resourceExtname =~ /\\.(png|apng|webp|gif|avif)$/i",
+          "when": "resourceExtname =~ /\\.(png|webp|gif|avif)$/i",
           "group": "1_convert@2"
         },
         {
           "command": "compressImage.convertWEBP",
-          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|gif|avif)$/i",
+          "when": "resourceExtname =~ /\\.(png|jpe?g|gif|avif)$/i",
           "group": "1_convert@3"
         },
         {
           "command": "compressImage.convertGIF",
-          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|webp|avif)$/i",
+          "when": "resourceExtname =~ /\\.(png|jpe?g|webp|avif)$/i",
           "group": "1_convert@4"
         },
         {
           "command": "compressImage.convertAVIF",
-          "when": "resourceExtname =~ /\\.(png|apng|jpe?g|webp|gif)$/i",
+          "when": "resourceExtname =~ /\\.(png|jpe?g|webp|gif)$/i",
           "group": "1_convert@5"
         }
       ],
@@ -295,7 +297,6 @@
   "devDependencies": {
     "@types/node": "20.19.43",
     "@types/vscode": "1.96.0",
-    "@upng/upng-js": "^2.2.2",
     "@vscode/vsce": "^4.1.1",
     "cmake-runtime": "^4.3.1",
     "esbuild": "^0.28.2",

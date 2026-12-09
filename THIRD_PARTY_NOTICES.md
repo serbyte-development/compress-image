@@ -19,9 +19,3 @@ Compress Image includes or bundles the following third-party software. Their lic
 - Project: https://sharp.pixelplumbing.com/
 - License: Apache-2.0
 - Packaged license: `vendor/licenses/sharp-LICENSE`
-
-## UPNG.js
-
-- Project: https://github.com/photopea/UPNG.js
-- License: MIT
-- Packaged license: `vendor/licenses/upng-LICENSE`

@@ -246,15 +246,19 @@ test("lossy conversion applies quality and always preserves the source", async (
   });
 });
 
-test("APNG remains lossless even with lossy color settings", async () => {
+test("APNG is rejected even with lossy color settings", async () => {
   await withTempDir(async (dir) => {
-    const file = path.join(dir, "animated.apng");
+    const file = path.join(dir, "animated.png");
     await copyFile(path.join(fixtures, "apng/animated.apng"), file);
-    const before = await snapshotImage(file, "png");
-    await processImage(file, tools, undefined, {
-      compressionMode: "lossy",
-      maxColors: 2,
-    });
-    assert.ok(snapshotsMatch(before, await snapshotImage(file, "png")));
+    const before = await readFile(file);
+    await assert.rejects(
+      () =>
+        processImage(file, tools, undefined, {
+          compressionMode: "lossy",
+          maxColors: 2,
+        }),
+      /Animated PNG/,
+    );
+    assert.deepEqual(await readFile(file), before);
   });
 });

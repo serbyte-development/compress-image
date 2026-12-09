@@ -66,7 +66,6 @@ const required = [
   `extension/vendor/mozjpeg/jpegtran${executableSuffix}`,
   "extension/vendor/mozjpeg/LICENSE.md",
   "extension/vendor/licenses/sharp-LICENSE",
-  "extension/vendor/licenses/upng-LICENSE",
 ];
 
 for (const requiredPath of required) {
@@ -81,6 +80,8 @@ const forbidden = [
   /^extension\/(?:buildplan\.md|PUBLISHING\.md|tsconfig\.json|package-lock\.json|\.DS_Store)$/,
   /^extension\/(?:benchmark|src|test|scripts)\//,
   /^extension\/node_modules\/@343dev\//,
+  /^extension\/node_modules\/@upng\//,
+  /^extension\/vendor\/licenses\/upng-LICENSE$/,
   /^extension\/vendor\/(?:gifsicle|libwebp)\//,
 ];
 
@@ -109,7 +110,7 @@ for (const key of ["name", "version", "publisher"]) {
 
 const explorerMenu = manifestPackage.contributes?.menus?.["explorer/context"];
 const expectedWhen =
-  "resourceScheme == file && resourceExtname =~ /\\.(png|apng|jpe?g|webp|gif|avif)$/i";
+  "resourceScheme == file && !explorerResourceIsFolder && resourceExtname =~ /\\.(png|jpe?g|webp|gif|avif)$/i";
 if (
   !Array.isArray(explorerMenu) ||
   explorerMenu.length !== 1 ||

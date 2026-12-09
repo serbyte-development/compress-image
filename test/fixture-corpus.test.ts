@@ -103,19 +103,21 @@ test("fixed oriented JPEG resizes displayed width and strips EXIF", async () => 
   });
 });
 
-test("grayscale JPEG resizes with a compatible color profile", async () => {
+test("grayscale JPEG resizes with an sRGB profile in one encoding", async (t) => {
   await withFixtureCopy("jpeg/gray-profile.jpg", async (file) => {
     const before = await sharp(file).metadata();
     const beforeBytes = (await stat(file)).size;
     assert.equal(before.space, "b-w");
     assert.ok(before.icc);
 
+    const encode = t.mock.method(sharp.prototype, "toFile");
     const result = await resizeImage(file, 128, tools);
     const after = await sharp(file).metadata();
     assert.equal(result.status, "resized");
     assert.equal(after.width, 128);
     assert.equal(after.height, 85);
     assert.equal(after.space, "srgb");
+    assert.equal(encode.mock.callCount(), 1);
     assert.ok(after.icc);
     assert.notDeepEqual(after.icc, before.icc);
     assert.ok((await stat(file)).size <= beforeBytes);
@@ -131,6 +133,7 @@ for (const [fixture, targetWidth] of [
     await withFixtureCopy(fixture, async (file) => {
       const original = await readFile(file);
       const encode = t.mock.method(sharp.prototype, "toFile");
+      const raw = t.mock.method(sharp.prototype, "raw");
       const result = await resizeImage(file, targetWidth, tools);
 
       assert.equal(result.status, "resized");
@@ -139,6 +142,7 @@ for (const [fixture, targetWidth] of [
       assert.ok(result.originalBackupPath);
       assert.deepEqual(await readFile(result.originalBackupPath), original);
       assert.equal(encode.mock.callCount(), 1);
+      assert.equal(raw.mock.callCount(), 0);
     });
   });
 }
@@ -208,15 +212,18 @@ for (const bitdepth of [8, 10, 12] as const) {
   });
 }
 
-test("fixed APNG compresses but resize rejects without modifying fixture copy", async () => {
+test("fixed APNG rejects compression and resize without modifying fixture copy", async () => {
   await withFixtureCopy("apng/animated.apng", async (file) => {
-    const compressed = await compressImage(file, tools);
-    assert.ok(
-      compressed.status === "compressed" || compressed.status === "unchanged",
+    const before = await readFile(file);
+    await assert.rejects(
+      () => compressImage(file, tools),
+      /Unsupported image format/,
     );
-    const beforeResize = await readFile(file);
-    await assert.rejects(() => resizeImage(file, 8, tools), /APNG resize/);
-    assert.deepEqual(await readFile(file), beforeResize);
+    await assert.rejects(
+      () => resizeImage(file, 8, tools),
+      /Unsupported image format/,
+    );
+    assert.deepEqual(await readFile(file), before);
   });
 });
 
