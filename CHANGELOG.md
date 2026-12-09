@@ -1,12 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Preserve 16-bit PNG precision during lossless compression and resizing, handle high-bit-depth alpha correctly when converting to GIF, and verify CMYK JPEG color conversion. Hide image commands on Explorer folders.
-
 - Removed APNG support and the UPNG dependency. Static PNG validation now uses Sharp; animated PNG content is rejected before encoding, including files with a `.png` extension.
 - Simplified transforms to normalize embedded color profiles to sRGB in the initial encode. Removed DPI, IPTC and XMP comparisons from lossless candidate validation.
-
 - Use Sharp's oriented dimensions directly and remove EXIF blob comparison. Transforms continue to normalize orientation and strip EXIF.
 - Consolidated source-aware encoding decisions and Sharp encoding paths. Resize, conversion and lossy recompression use structural validation without redundant full-image hashes; exact pixel and checked-metadata validation remains required for lossless optimization.
 - Default to source-aware Auto compression mode. Already-lossy JPEG and WebP sources use high-quality lossy conversion to WebP/AVIF instead of expensive lossless re-encoding. Lossless sources retain lossless encoding where supported.

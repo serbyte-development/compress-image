@@ -2,7 +2,7 @@
   "name": "compress-images",
   "displayName": "Compress Image",
   "description": "Image compression, resizing and format conversion in VS Code and Cursor.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "serbytedevelopment",
   "license": "MIT",
   "icon": "images/icon.png",
