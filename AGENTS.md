@@ -26,9 +26,9 @@ Do not add bespoke parsers, metadata repair systems, precision machinery, or com
 
 When a tiny invisible or near-invisible degradation substantially reduces implementation complexity or produces meaningfully better compression, that tradeoff is acceptable.
 
-### Best-effort lossless
+### High-quality compression
 
-The default compression mode is **Auto**, which follows the source encoding where known. Preserve lossless sources and avoid unnecessarily expensive lossless re-encoding of already-lossy sources. Explicit Lossless and Lossy modes override Auto.
+The default compression mode is **Lossy** at quality 90 for JPEG, WebP and AVIF. PNG and GIF compression preserve decoded pixels unless a palette limit is configured. Auto and Lossless remain available for source-aware or exact compression.
 
 Prefer truly lossless optimization when it is straightforward. Existing exact paths such as PNG, JPEG coefficient optimization, WebP, and GIF should remain strict where that strictness is cheap and reliable.
 
@@ -93,7 +93,7 @@ Sharp is the common encoder for WebP/GIF/AVIF, image decoder/metadata layer, and
 
 ## Settings
 
-Use only the native extension configuration contributed in `package.json`, read per image at command execution. Default settings are `compressionMode: auto`, `quality: 90`, `maxColors: 0`, and `preserveOriginal: true`.
+Use only the native extension configuration contributed in `package.json`, read per image at command execution. Default settings are `compressionMode: lossy`, `quality: 90`, `maxColors: 0`, and `preserveOriginal: true`.
 
 - Auto ignores Quality and Max Colors. It detects lossy JPEG and WebP, uses quality 85 for lossy conversions to JPEG/WebP/AVIF and lossy WebP compression, and keeps JPEG Compress on the exact coefficient-level optimizer. PNG/GIF and lossless WebP preserve their lossless encoding where the destination supports it. Sharp does not expose a reliable AVIF losslessness indicator; treat unknown AVIF encoding as lossless. Do not infer AVIF quantization from file size or introduce a custom AV1 parser.
 - Lossless ignores Quality and Max Colors and preserves decoded image quality wherever the format permits it. JPEG/GIF conversions and JPEG resizing still require encoding with their inherent format limitations. Never fall back to lossy WebP or AVIF encoding in explicit Lossless mode.

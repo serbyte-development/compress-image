@@ -7,6 +7,7 @@ import sharp from "sharp";
 import {
   compressImage,
   getBundledToolPaths,
+  processImage,
   resizeImage,
   snapshotImage,
   snapshotsMatch,
@@ -151,7 +152,9 @@ test("fixed transparent WebP survives compression and resize pipeline", async ()
   await withFixtureCopy("webp/static-transparent.webp", async (file) => {
     const before = await snapshotImage(file, "webp");
     const beforeBytes = (await stat(file)).size;
-    const compressed = await compressImage(file, tools);
+    const compressed = await processImage(file, tools, undefined, {
+      compressionMode: "lossless",
+    });
     const afterCompress = await snapshotImage(file, "webp");
 
     assert.ok(
@@ -160,7 +163,9 @@ test("fixed transparent WebP survives compression and resize pipeline", async ()
     assert.ok((await stat(file)).size <= beforeBytes);
     assert.ok(snapshotsMatch(before, afterCompress));
 
-    const resized = await resizeImage(file, 256, tools);
+    const resized = await processImage(file, tools, 256, {
+      compressionMode: "lossless",
+    });
     const metadata = await sharp(file).metadata();
     assert.equal(resized.status, "resized");
     assert.equal(metadata.width, 256);

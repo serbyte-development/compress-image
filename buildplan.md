@@ -7,11 +7,11 @@ This is a living build plan, not a rigid implementation spec. Use the best solut
 ## Product rules
 
 - Compress and Resize keep the original file format. Compression keeps dimensions unchanged; resize changes width only and derives height from the original aspect ratio. Convert to explicitly creates a new file in the selected format.
-- Default to source-aware Auto compression, with simple format-specific validation strong enough for predictable in-place replacement without bespoke complexity. Keep explicit Lossless and Lossy overrides.
+- Default to Lossy compression at quality 90, with simple format-specific validation strong enough for predictable in-place replacement without bespoke complexity. Keep explicit Auto and Lossless modes.
 - Lossless compression requires matching decoded pixels/frames under the format-specific validation contract plus the animation controls and exposed metadata fields the validator explicitly compares. AVIF intentionally validates the 8-bit decoded visible image rather than exact high-bit sample precision. Opt-in lossy compression uses transform validation.
 - Compression never replaces the original unless the result is smaller and valid. Resize also requires a validated result no larger than the original file, with bounded quality fallbacks for JPEG, WebP, and AVIF.
 - Compress and Resize share a byte-for-byte sibling backup and rollback mechanism before replacement, using `-original` and numbered suffixes for collisions. Preserve Original controls whether the backup remains after success.
-- Native settings expose Compression Mode, Quality, Max Colors and Preserve Original. Auto is the default. See `AGENTS.md` for the source-aware settings contract.
+- Native settings expose Compression Mode, Quality, Max Colors and Preserve Original. Lossy at quality 90 is the default. See `AGENTS.md` for the source-aware settings contract.
 - All commands use the same `processImage` pipeline and source-aware encoding plan. A target width enables resize and quality fallbacks; a target format enables conversion. A single Sharp encoder uses inspected metadata. Structural validation handles transforms, while exact snapshots are computed on demand for smaller lossless optimization candidates (including native PNG/JPEG optimization of a transformed intermediate). Temporary file cleanup and collision-safe copying remain shared.
 - Conversion retains the original file and displayed dimensions, allows larger output when necessary, and rejects animation loss. See the conversion contract in `AGENTS.md`.
 - Resize never crops, pads, stretches, converts formats, or upscales.

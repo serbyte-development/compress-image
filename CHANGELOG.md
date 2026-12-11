@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Default to Lossy compression at quality 90. Auto and Lossless remain available. Original backups and file-size safeguards remain enabled.
+
 ## 0.3.0
 
 - Preserve 16-bit PNG precision during lossless compression and resizing, handle high-bit-depth alpha correctly when converting to GIF, and verify CMYK JPEG color conversion. Hide image commands on Explorer folders.

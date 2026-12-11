@@ -43,7 +43,7 @@ export interface ImageSettings {
 }
 
 export const DEFAULT_IMAGE_SETTINGS: Readonly<ImageSettings> = {
-  compressionMode: "auto",
+  compressionMode: "lossy",
   quality: 90,
   maxColors: 0,
   preserveOriginal: true,
@@ -55,10 +55,11 @@ export function normalizeImageSettings(
   const { quality, maxColors } = settings;
   return {
     compressionMode:
+      settings.compressionMode === "auto" ||
       settings.compressionMode === "lossy" ||
       settings.compressionMode === "lossless"
         ? settings.compressionMode
-        : "auto",
+        : DEFAULT_IMAGE_SETTINGS.compressionMode,
     quality:
       typeof quality === "number" &&
       Number.isInteger(quality) &&

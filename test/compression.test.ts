@@ -401,7 +401,9 @@ test("compresses JPEG while preserving decoded pixels and checked metadata/orien
       .toFile(file);
 
     const before = await snapshotImage(file, "jpeg");
-    const result = await compressImage(file, tools);
+    const result = await processImage(file, tools, undefined, {
+      compressionMode: "auto",
+    });
     const after = await snapshotImage(file, "jpeg");
 
     assert.ok(result.status === "compressed" || result.status === "unchanged");
@@ -447,7 +449,9 @@ test("re-encodes static WebP only when smaller and validation-identical", async 
 
     const before = await snapshotImage(file, "webp");
     const beforeBytes = (await stat(file)).size;
-    const result = await compressImage(file, tools);
+    const result = await processImage(file, tools, undefined, {
+      compressionMode: "lossless",
+    });
     const after = await snapshotImage(file, "webp");
 
     assert.ok(result.status === "compressed" || result.status === "unchanged");
@@ -478,7 +482,9 @@ test("re-encodes static AVIF only when smaller and visually snapshot-valid", asy
 
     const before = await snapshotImage(file, "avif");
     const beforeBytes = (await stat(file)).size;
-    const result = await compressImage(file, tools);
+    const result = await processImage(file, tools, undefined, {
+      compressionMode: "lossless",
+    });
     const after = await snapshotImage(file, "avif");
 
     assert.equal(result.status, "compressed");
@@ -495,7 +501,9 @@ for (const bitdepth of [10, 12] as const) {
       const before = await snapshotImage(file, "avif");
       const beforeBytes = (await stat(file)).size;
 
-      const result = await compressImage(file, tools);
+      const result = await processImage(file, tools, undefined, {
+        compressionMode: "lossless",
+      });
       const after = await snapshotImage(file, "avif");
       const metadata = await sharp(file).metadata();
 
@@ -550,7 +558,9 @@ test("WebP optimization preserves hidden RGB in fully transparent pixels", async
 
     const before = await snapshotImage(file, "webp");
     const beforeBytes = (await stat(file)).size;
-    const result = await compressImage(file, tools);
+    const result = await processImage(file, tools, undefined, {
+      compressionMode: "lossless",
+    });
     const afterPixels = await sharp(file).ensureAlpha().raw().toBuffer();
     const after = await snapshotImage(file, "webp");
 
@@ -779,7 +789,9 @@ test("resizes static WebP and keeps source format", async () => {
       .toFile(file);
 
     const beforeBytes = (await stat(file)).size;
-    const result = await resizeImage(file, 80, tools);
+    const result = await processImage(file, tools, 80, {
+      compressionMode: "lossless",
+    });
     const metadata = await sharp(file).metadata();
 
     assert.equal(result.status, "resized");
@@ -816,7 +828,9 @@ test("resizes lossy WebP within its original byte budget", async () => {
       .toFile(file);
 
     const beforeBytes = (await stat(file)).size;
-    const result = await resizeImage(file, 512, tools);
+    const result = await processImage(file, tools, 512, {
+      compressionMode: "auto",
+    });
     const metadata = await sharp(file).metadata();
 
     assert.equal(result.status, "resized");

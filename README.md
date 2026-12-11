@@ -37,12 +37,12 @@ Open **Settings → Extensions → Compress Image**, or search for `@ext:serbyte
 
 | Setting           | Default       | Behavior                                                                                                                                      |
 | ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Compression Mode  | Auto          | Choose Auto, Lossless or Lossy.                                                                                                               |
+| Compression Mode  | Lossy         | Choose Auto, Lossless or Lossy.                                                                                                               |
 | Quality           | 90            | JPEG, WebP and AVIF encoding quality (1–100).                                                                                                 |
 | Max Colors        | 0 (unlimited) | PNG and GIF palette limit (2–256, including transparency). The encoder may use fewer colors. GIF always has a maximum of 256 palette entries. |
 | Preserve Original | On            | Keep the original sibling after Compress or Resize. Conversion always preserves its source.                                                   |
 
-Auto uses high-quality lossy encoding for already-lossy JPEG and WebP sources when converting or resizing, and when recompressing lossy WebP. JPEG compression continues to use coefficient-level optimization. Lossless sources retain their decoded quality where the destination supports it. AVIF losslessness cannot be reliably detected, so Auto conservatively preserves its quality. Choose Lossy to re-encode it at a selected quality.
+By default, Lossy mode uses quality 90 for JPEG, WebP and AVIF. PNG and GIF compression preserve decoded pixels unless a palette limit is configured. Auto uses high-quality lossy encoding for already-lossy JPEG and WebP sources when converting or resizing, and when recompressing lossy WebP. In Auto mode, JPEG compression uses coefficient-level optimization, and lossless sources retain their decoded quality where supported. AVIF losslessness cannot be reliably detected, so Auto conservatively preserves its quality.
 
 Quality and Max Colors only apply in Lossy mode. Explicit Lossless preserves quality wherever the format permits, subject to the inherent encoding limitations of JPEG/GIF and resizing. Compress and Resize retain the file-size safeguard in all modes. Lossy re-encoding may reduce quality further each time it is applied.
 

@@ -96,7 +96,40 @@ test("settings defaults agree with the VS Code manifest and invalid values fall 
     DEFAULT_IMAGE_SETTINGS,
   );
   assert.equal(normalizeImageSettings({ maxColors: 7 }).maxColors, 7);
+  assert.equal(normalizeImageSettings().compressionMode, "lossy");
+  assert.equal(normalizeImageSettings().quality, 90);
+  for (const compressionMode of ["auto", "lossless", "lossy"] as const) {
+    assert.equal(
+      normalizeImageSettings({ compressionMode }).compressionMode,
+      compressionMode,
+    );
+  }
 });
+
+for (const format of ["jpeg", "webp", "avif"] as const) {
+  test(
+    "default " +
+      format +
+      " compression uses quality 90 and preserves the original",
+    async (t) => {
+      await withTempDir(async (dir) => {
+        const file = await makeImage(dir, format);
+        const original = await readFile(file);
+        const encode = t.mock.method(sharp.prototype, format);
+        const result = await processImage(file, tools);
+        assert.equal(encode.mock.callCount(), 1);
+        assert.equal(encode.mock.calls[0]?.arguments[0]?.quality, 90);
+        assert.equal(result.status, "compressed");
+        assert.ok(result.optimizedBytes < original.length);
+        assert.ok(result.originalBackupPath);
+        assert.deepEqual(await readFile(result.originalBackupPath), original);
+        const metadata = await sharp(file).metadata();
+        assert.equal(metadata.width, 128);
+        assert.equal(metadata.height, 128);
+      });
+    },
+  );
+}
 
 for (const format of ["jpeg", "webp", "avif"] as const) {
   test(

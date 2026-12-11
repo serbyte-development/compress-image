@@ -52,7 +52,9 @@ test("Auto converts a real megapixel JPEG to high-quality lossy WebP in one enco
     const encode = t.mock.method(sharp.prototype, "webp");
     const inspect = t.mock.method(sharp.prototype, "metadata");
     const raw = t.mock.method(sharp.prototype, "raw");
-    const result = await processImage(input, tools, "webp");
+    const result = await processImage(input, tools, "webp", {
+      compressionMode: "auto",
+    });
     assert.equal(inspect.mock.callCount(), 2);
     assert.equal(raw.mock.callCount(), 0);
     const after = await sharp(result.outputPath).metadata();
@@ -84,7 +86,9 @@ test(
       const original = await readFile(input);
       const encode = t.mock.method(sharp.prototype, "webp");
       const raw = t.mock.method(sharp.prototype, "raw");
-      const result = await processImage(input, tools, "webp");
+      const result = await processImage(input, tools, "webp", {
+        compressionMode: "auto",
+      });
       assert.equal(encode.mock.callCount(), 1);
       assert.equal(encode.mock.calls[0]?.arguments[0]?.quality, 85);
       assert.equal(encode.mock.calls[0]?.arguments[0]?.effort, 4);
@@ -106,6 +110,7 @@ test("Auto retains lossless pixels when converting PNG to WebP", async (t) => {
     const pixels = await sharp(input).ensureAlpha().raw().toBuffer();
     const raw = t.mock.method(sharp.prototype, "raw");
     const result = await processImage(input, tools, "webp", {
+      compressionMode: "auto",
       quality: 1,
       maxColors: 2,
     });
@@ -133,7 +138,9 @@ for (const lossless of [false, true]) {
         assert.equal(await webpCodec(input), lossless ? "VP8L" : "VP8 ");
         const original = await readFile(input);
         const encode = t.mock.method(sharp.prototype, "avif");
-        const result = await processImage(input, tools, "avif");
+        const result = await processImage(input, tools, "avif", {
+          compressionMode: "auto",
+        });
         assert.equal(encode.mock.callCount(), 1);
         assert.equal(encode.mock.calls[0]?.arguments[0]?.lossless, lossless);
         if (!lossless)
@@ -153,7 +160,9 @@ test("Auto preserves quality for AVIF with unknown lossless identity", async () 
     const input = path.join(dir, "photo.avif");
     await sharp(photo).resize(128).avif({ lossless: true }).toFile(input);
     const before = await sharp(input).ensureAlpha().raw().toBuffer();
-    const result = await processImage(input, tools, "webp");
+    const result = await processImage(input, tools, "webp", {
+      compressionMode: "auto",
+    });
     assert.equal(await webpCodec(result.outputPath), "VP8L");
     assert.deepEqual(
       await sharp(result.outputPath).ensureAlpha().raw().toBuffer(),
@@ -162,7 +171,7 @@ test("Auto preserves quality for AVIF with unknown lossless identity", async () 
   });
 });
 
-test("explicit Lossless overrides Auto for a JPEG conversion", async () => {
+test("explicit Lossless overrides default Lossy for a JPEG conversion", async () => {
   await withTempDir(async (dir) => {
     const input = path.join(dir, "photo.jpg");
     await sharp(photo).resize(256).jpeg().toFile(input);
@@ -179,7 +188,7 @@ test("explicit Lossless overrides Auto for a JPEG conversion", async () => {
   });
 });
 
-test("explicit Lossy overrides Auto for a PNG conversion", async () => {
+test("explicit Lossy uses the selected quality for a PNG conversion", async () => {
   await withTempDir(async (dir) => {
     const input = path.join(dir, "photo.png");
     await sharp(photo).resize(256).png().toFile(input);
@@ -198,7 +207,9 @@ test("Auto compresses an already-lossy WebP without switching to lossless", asyn
     const original = await readFile(input);
     const encode = t.mock.method(sharp.prototype, "webp");
     const raw = t.mock.method(sharp.prototype, "raw");
-    const result = await processImage(input, tools);
+    const result = await processImage(input, tools, undefined, {
+      compressionMode: "auto",
+    });
     assert.equal(result.status, "compressed");
     assert.ok(result.optimizedBytes < original.length);
     assert.equal(await webpCodec(input), "VP8 ");
@@ -319,7 +330,9 @@ test("Auto keeps an already-small lossy WebP unchanged", async () => {
     const input = path.join(dir, "photo.webp");
     await sharp(photo).resize(512).webp({ quality: 5 }).toFile(input);
     const original = await readFile(input);
-    const result = await processImage(input, tools);
+    const result = await processImage(input, tools, undefined, {
+      compressionMode: "auto",
+    });
     assert.equal(result.status, "unchanged");
     assert.deepEqual(await readFile(input), original);
     assert.deepEqual(await readdir(dir), ["photo.webp"]);

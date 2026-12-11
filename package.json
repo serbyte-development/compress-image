@@ -81,7 +81,7 @@
             "Preserve image quality during compression.",
             "Allow quality reduction and palette quantization."
           ],
-          "default": "auto",
+          "default": "lossy",
           "description": "Compression mode. Auto follows the source encoding when known. Lossless and Auto ignore Quality and Max Colors. Resize and conversion still encode as required by the target format.",
           "scope": "resource",
           "order": 1
